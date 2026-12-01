@@ -5,6 +5,7 @@ const APP_SHELL = [
   "/mistakes",
   "/profile",
   "/parent",
+  "/chinese",
   "/manifest.webmanifest",
   "/favicon.svg",
   "/icons/icon-192.png",
@@ -36,7 +37,13 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin) {
+  const isApiRequest =
+    url.pathname === "/api" || url.pathname.startsWith("/api/");
+  if (
+    request.method !== "GET" ||
+    url.origin !== self.location.origin ||
+    isApiRequest
+  ) {
     return;
   }
 
