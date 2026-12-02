@@ -180,7 +180,7 @@
         kind: "math",
         label: "数学",
         name: "数学错题",
-        href: "/practice",
+        href: "/math",
         status: mathDone ? "done" : mathTask ? "pending" : "empty",
         progress: percent(
           home.tasks.math.mastered || 0,
@@ -196,7 +196,7 @@
         kind: "english",
         label: "英语",
         name: "英语单词",
-        href: "/practice",
+        href: "/english",
         status: englishDone ? "done" : englishTask ? "pending" : "empty",
         progress: percent(
           englishPlan?.masteredReviewCount || 0,

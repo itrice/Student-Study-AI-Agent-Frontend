@@ -23,3 +23,13 @@ export function findChineseVoice<T extends VoiceLike>(
 ): T | null {
   return voices.find(isChineseVoice) || null;
 }
+
+export function isEnglishVoice(voice: VoiceLike): boolean {
+  return /^en([-_]|$)/i.test(voice.lang) || /english/i.test(voice.name);
+}
+
+export function findEnglishVoice<T extends VoiceLike>(
+  voices: readonly T[]
+): T | null {
+  return voices.find(isEnglishVoice) || null;
+}

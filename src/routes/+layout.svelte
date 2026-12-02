@@ -9,15 +9,23 @@
 
   const navItems = [
     { href: "/", label: "首页", icon: "home" },
-    { href: "/practice", label: "练习", icon: "practice" },
-    { href: "/mistakes", label: "错题", icon: "mistakes" },
+    { href: "/math", label: "数学", icon: "math" },
+    { href: "/english", label: "英语", icon: "english" },
     { href: "/profile", label: "我的", icon: "profile" }
   ] as const;
 
   let pathname = $derived(page.url.pathname);
 
   function isActive(href: string) {
-    return href === "/" ? pathname === "/" : pathname.startsWith(href);
+    if (href === "/") return pathname === "/";
+    if (href === "/math") {
+      return (
+        pathname.startsWith("/math") ||
+        pathname === "/practice" ||
+        pathname === "/mistakes"
+      );
+    }
+    return pathname.startsWith(href);
   }
 
   onMount(() => {
@@ -40,6 +48,8 @@
 <div
   class="site-shell"
   class:is-chinese={pathname === "/chinese"}
+  class:is-english={pathname === "/english"}
+  class:is-math={pathname.startsWith("/math")}
   class:is-home={pathname === "/"}
 >
   <header class="topbar">
@@ -100,15 +110,16 @@
               <path d="m4 10 8-6 8 6v9H4v-9Z" />
               <path d="M9.5 19v-5h5v5" />
             </svg>
-          {:else if item.icon === "practice"}
+          {:else if item.icon === "math"}
             <svg viewBox="0 0 24 24">
-              <path d="M6 4h9l3 3v13H6z" />
-              <path d="M9 10h6M9 14h4" />
+              <path d="M4.5 17.5 9 8l4.5 9.5h-9Z" />
+              <circle cx="17.5" cy="8" r="3" />
+              <path d="M4 20h16" />
             </svg>
-          {:else if item.icon === "mistakes"}
+          {:else if item.icon === "english"}
             <svg viewBox="0 0 24 24">
-              <path d="M5 5h14v14H5z" />
-              <path d="m8 9 3 3M11 9l-3 3M14 15h3" />
+              <path d="M4 5.5h16v10H10l-4 3v-3H4v-10Z" />
+              <path d="m7.5 12 1.6-4 1.6 4M8 10.7h2.2M13 8v4M13 8h1.2a1.1 1.1 0 0 1 0 2.2H13M13 10.2h1.4a1.1 1.1 0 0 1 0 2.2H13" />
             </svg>
           {:else}
             <svg viewBox="0 0 24 24">

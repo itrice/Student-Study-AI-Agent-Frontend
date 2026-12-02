@@ -130,6 +130,9 @@
   let countdownSeconds = $state<number | null>(null);
   let showMissing = $state(false);
   let flowCompleted = $state(false);
+  let showExitConfirm = $state(false);
+  let returnButton = $state<HTMLButtonElement | null>(null);
+  let continueExitButton = $state<HTMLButtonElement | null>(null);
   let requestId = 0;
   let speechToken = 0;
   let playbackCleanup: (() => void) | null = null;
@@ -788,6 +791,7 @@
       playbackNotice = "";
       showMissing = false;
       flowCompleted = false;
+      showExitConfirm = false;
       phase = "dictation";
       void preloadUpcomingAudio(grading, 0);
     } catch (error) {
@@ -814,7 +818,6 @@
   async function moveDictation(direction: -1 | 1): Promise<void> {
     const next = gradingIndex + direction;
     if (next < 0 || next >= grading.length) return;
-    const continueAuto = playbackMode === "auto";
     cancelPlayback();
     gradingIndex = next;
     answerVisible = false;
@@ -822,18 +825,15 @@
     playbackNotice = "";
     playbackState = "idle";
     void preloadUpcomingAudio(grading, next);
-    if (!continueAuto) return;
-
-    autoPaused = false;
     await tick();
-    if (
-      phase === "dictation" &&
-      playbackMode === "auto" &&
-      !autoPaused &&
-      gradingIndex === next
-    ) {
+    if (phase !== "dictation" || gradingIndex !== next) return;
+
+    if (playbackMode === "auto") {
+      autoPaused = false;
       await runAutoPlayback();
+      return;
     }
+    if (playbackMode === "manual") await speakCurrentOnce();
   }
 
   async function handleDictationNext(): Promise<void> {
@@ -892,6 +892,7 @@
   function returnToList() {
     cancelPlayback();
     clearPreloadedAudio();
+    showExitConfirm = false;
     phase = "list";
     mode = dictationSource === "review" ? "review" : "new";
     actionMessage = "";
@@ -901,6 +902,22 @@
     showMissing = false;
     flowCompleted = false;
     grading = [];
+  }
+
+  async function requestExitDictation(): Promise<void> {
+    showExitConfirm = true;
+    await tick();
+    continueExitButton?.focus();
+  }
+
+  async function cancelExitDictation(): Promise<void> {
+    showExitConfirm = false;
+    await tick();
+    returnButton?.focus();
+  }
+
+  function confirmExitDictation(): void {
+    returnToList();
   }
 
   onMount(() => {
@@ -950,8 +967,11 @@
 <section class="chinese-page" aria-labelledby="chinese-title">
   <header class="training-heading">
     <div>
-      <p class="eyebrow">语文</p>
-      <h1 id="chinese-title">字词训练营</h1>
+      <h1 id="chinese-title">
+        <span class="subject-name">语文</span>
+        <span class="title-separator" aria-hidden="true">·</span>
+        <span>字词训练营</span>
+      </h1>
     </div>
     {#if plan}
       <div class="plan-summary" aria-label="训练计划摘要">
@@ -1144,10 +1164,20 @@
     </div>
   {:else if phase === "dictation" && currentGrading}
     <div class="dictation-card">
-      <div class="dictation-progress">
-        <span>{dictationSource === "new" ? "今日新字词" : "复习已学字词"}</span>
+      <header class="dictation-heading">
+        <button
+          class="back-button"
+          type="button"
+          bind:this={returnButton}
+          onclick={requestExitDictation}
+        >
+          返回
+        </button>
+        <h2>
+          {dictationSource === "new" ? "今日新字词" : "复习已学字词"}
+        </h2>
         <strong>{gradingIndex + 1} / {grading.length}</strong>
-      </div>
+      </header>
       <div class="playback-controls">
         <div class="playback-mode-group">
           <span class="playback-label">播放模式</span>
@@ -1203,7 +1233,6 @@
         <p class="playback-notice" role="alert">{playbackNotice}</p>
       {/if}
       <div class="dictation-prompt">
-        <span>{kindLabel(currentGrading)}</span>
         <p>{currentGrading.prompt}</p>
         {#if answerVisible}
           <strong class="dictation-answer">{currentGrading.answer}</strong>
@@ -1293,6 +1322,43 @@
         </button>
       </div>
     </div>
+    {#if showExitConfirm}
+      <div class="exit-backdrop">
+        <div
+          class="exit-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exit-dictation-title"
+          tabindex="-1"
+          onkeydown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelExitDictation();
+            }
+          }}
+        >
+          <h2 id="exit-dictation-title">退出听写？</h2>
+          <p>退出后，当前未提交的听写标记不会保存。</p>
+          <div class="exit-actions">
+            <button
+              class="secondary-button"
+              type="button"
+              bind:this={continueExitButton}
+              onclick={cancelExitDictation}
+            >
+              继续听写
+            </button>
+            <button
+              class="primary-button"
+              type="button"
+              onclick={confirmExitDictation}
+            >
+              退出听写
+            </button>
+          </div>
+        </div>
+      </div>
+    {/if}
   {:else if phase === "result"}
     <div class="training-message result-message">
       <span class="message-mark success" aria-hidden="true">✓</span>
@@ -1330,11 +1396,26 @@
   }
 
   .training-heading h1 {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 9px;
     margin: 0;
     font-size: clamp(2rem, 4vw, 3.2rem);
     font-weight: 550;
     letter-spacing: -0.045em;
     line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  .subject-name {
+    color: var(--chinese);
+    font-family: "LXGW WenKai", "霞鹜文楷", "Noto Sans SC", sans-serif;
+    font-weight: 650;
+  }
+
+  .title-separator {
+    color: var(--chinese);
+    font-weight: 400;
   }
 
   .plan-summary {
@@ -1545,11 +1626,39 @@
     overflow-y: auto;
   }
 
-  .dictation-progress {
-    display: flex;
-    justify-content: space-between;
+  .dictation-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dictation-heading h2 {
+    margin: 0;
+    font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    text-align: center;
+  }
+
+  .dictation-heading > strong {
     color: var(--ink-soft);
-    font-size: 0.82rem;
+    font-size: 0.9rem;
+  }
+
+  .back-button {
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--ink);
+    background: #fffdf7;
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 700;
   }
 
   .playback-controls {
@@ -1648,12 +1757,6 @@
     border-radius: 10px;
     background: var(--chinese-pale);
     text-align: center;
-  }
-
-  .dictation-prompt > span {
-    color: var(--chinese);
-    font-size: 0.8rem;
-    font-weight: 800;
   }
 
   .dictation-prompt p {
@@ -1772,6 +1875,42 @@
     text-align: center;
   }
 
+  .exit-backdrop {
+    position: fixed;
+    z-index: 80;
+    display: grid;
+    inset: 0;
+    place-items: center;
+    padding: 20px;
+    background: rgba(61, 57, 45, 0.32);
+  }
+
+  .exit-dialog {
+    width: min(100%, 430px);
+    padding: 22px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #fffdf7;
+    box-shadow: 0 18px 55px rgba(61, 57, 45, 0.2);
+  }
+
+  .exit-dialog h2 {
+    margin: 0;
+    font-size: 1.35rem;
+  }
+
+  .exit-dialog p {
+    margin: 10px 0 20px;
+    color: var(--ink-soft);
+    line-height: 1.6;
+  }
+
+  .exit-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
   .training-message {
     align-items: center;
     justify-content: center;
@@ -1850,23 +1989,27 @@
 
     .training-heading {
       align-items: start;
+      flex-wrap: wrap;
       gap: 10px;
     }
 
     .training-heading h1 {
-      font-size: 1.9rem;
+      gap: 6px;
+      font-size: 1.72rem;
     }
 
     .plan-summary {
-      max-width: 180px;
+      width: 100%;
+      max-width: none;
+      justify-content: flex-start;
       gap: 4px;
       font-size: 0.7rem;
     }
 
     .plan-summary strong {
-      width: 100%;
+      max-width: 100%;
       overflow: hidden;
-      text-align: right;
+      text-align: left;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -1953,6 +2096,19 @@
     .dictation-prompt {
       min-height: 158px;
       padding: 16px;
+    }
+
+    .dictation-heading {
+      gap: 8px;
+    }
+
+    .dictation-heading h2 {
+      font-size: 1.2rem;
+    }
+
+    .back-button {
+      min-height: 34px;
+      padding: 0 9px;
     }
 
     .playback-controls {
