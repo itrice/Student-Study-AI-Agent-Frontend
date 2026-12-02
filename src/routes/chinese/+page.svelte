@@ -1,11 +1,23 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { api } from "../../lib/api";
+  import {
+    dictationPauseSeconds,
+    findChineseVoice
+  } from "../../lib/dictation-playback";
   import { legacySettingsUrl } from "../../lib/legacy";
 
   type ReviewStatus = "active" | "mastered";
   type ViewMode = "new" | "review";
   type PageKind = "dictation" | "list" | "result";
+  type PlaybackMode = "auto" | "manual";
+  type PlaybackState =
+    | "idle"
+    | "speaking"
+    | "waiting"
+    | "paused"
+    | "error"
+    | "finished";
 
   interface VocabSettings {
     textbooks: {
@@ -71,6 +83,11 @@
     correct: boolean | null;
   }
 
+  interface MissingGradingItem {
+    index: number;
+    answer: string;
+  }
+
   let loading = $state(true);
   let busy = $state(false);
   let configurationIssue = $state("");
@@ -96,7 +113,19 @@
   let gradingIndex = $state(0);
   let answerVisible = $state(false);
   let resultMessage = $state("");
+  let playbackMode = $state<PlaybackMode>("manual");
+  let playbackState = $state<PlaybackState>("idle");
+  let autoPaused = $state(false);
+  let playbackNotice = $state("");
+  let countdownSeconds = $state<number | null>(null);
+  let showMissing = $state(false);
+  let flowCompleted = $state(false);
   let requestId = 0;
+  let speechToken = 0;
+  let speechCleanup: (() => void) | null = null;
+  let waitTimer: number | null = null;
+  let waitResolve: ((completed: boolean) => void) | null = null;
+  let countdownDeadline = 0;
 
   let todayWords = $derived(plan?.todayNewWords || []);
   let todayPageCount = $derived(
@@ -111,6 +140,30 @@
   let markedCount = $derived(
     grading.filter((entry) => entry.correct !== null).length
   );
+  let missingItems = $derived(getMissingGradingItems());
+  let allMarked = $derived(
+    grading.length > 0 && missingItems.length === 0
+  );
+  let playbackStatusText = $derived.by(() => {
+    if (playbackState === "speaking") {
+      return "正在朗读当前字词，标记对错不会中断播放。";
+    }
+    if (playbackState === "waiting") {
+      return `自动播放等待 ${countdownSeconds ?? 0} 秒后进入下一词。`;
+    }
+    if (playbackState === "paused") {
+      return "自动播放已暂停，语音和计时已停止。";
+    }
+    if (playbackState === "finished") {
+      return "本轮朗读已结束。";
+    }
+    if (playbackState === "error") {
+      return "朗读未完成，请查看下方提示。";
+    }
+    return playbackMode === "auto"
+      ? "自动播放准备就绪。"
+      : "手动播放：点击朗读，再用上一个或下一个移动。";
+  });
   let parentSettingsLink = $derived(legacySettingsUrl("vocab-chinese"));
 
   function kindLabel(item: WordItem): string {
@@ -119,13 +172,348 @@
     return item.listType || "字词";
   }
 
-  function speak(text: string) {
-    if (!text || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
+  function currentAnswerText(item: GradingItem | undefined): string {
+    return (item?.answer || item?.term || "").trim();
+  }
+
+  function getMissingGradingItems(): MissingGradingItem[] {
+    return grading.flatMap((entry, index) =>
+      entry.correct === null
+        ? [
+            {
+              index,
+              answer: currentAnswerText(entry)
+            }
+          ]
+        : []
+    );
+  }
+
+  function speechSupported(): boolean {
+    return (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      "SpeechSynthesisUtterance" in window
+    );
+  }
+
+  async function loadChineseVoice(): Promise<SpeechSynthesisVoice | null> {
+    if (!speechSupported()) return null;
+    const speech = window.speechSynthesis;
+    let voices = speech.getVoices();
+    if (!voices.length) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let timer = 0;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          speech.removeEventListener("voiceschanged", finish);
+          resolve();
+        };
+        timer = window.setTimeout(finish, 1000);
+        speech.addEventListener("voiceschanged", finish, { once: true });
+      });
+      voices = speech.getVoices();
+    }
+    return findChineseVoice(voices);
+  }
+
+  async function playDictationSpeech(
+    text: string
+  ): Promise<{ ok: boolean; cancelled?: boolean; message?: string }> {
+    if (!text) {
+      return { ok: false, message: "当前字词缺少可朗读内容。" };
+    }
+    if (!speechSupported()) {
+      return {
+        ok: false,
+        message:
+          "当前浏览器不支持语音朗读。请改用支持中文语音的浏览器，或使用手动听写。"
+      };
+    }
+
+    const token = ++speechToken;
+    const voice = await loadChineseVoice();
+    if (token !== speechToken) return { ok: false, cancelled: true };
+    if (!voice) {
+      return {
+        ok: false,
+        message:
+          "当前浏览器没有可用的中文语音。请安装中文语音或改用支持中文朗读的浏览器。"
+      };
+    }
+
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "zh-CN";
+    utterance.lang = voice.lang || "zh-CN";
+    utterance.voice = voice;
     utterance.rate = 0.86;
-    window.speechSynthesis.speak(utterance);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const startTimer = window.setTimeout(() => {
+        finish(
+          false,
+          "朗读没有开始，浏览器可能阻止了播放。请点击“朗读当前字词”或“继续自动播放”。"
+        );
+      }, 3000);
+
+      const finish = (
+        ok: boolean,
+        message?: string,
+        cancelled = false
+      ) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(startTimer);
+        if (speechCleanup === cleanup) speechCleanup = null;
+        resolve({ ok, message, cancelled });
+      };
+      const cleanup = () => finish(false, undefined, true);
+      speechCleanup = cleanup;
+
+      utterance.onstart = () => window.clearTimeout(startTimer);
+      utterance.onend = () => finish(true);
+      utterance.onerror = (event) => {
+        const cancelled =
+          event.error === "canceled" || event.error === "interrupted";
+        finish(
+          false,
+          cancelled
+            ? undefined
+            : `朗读失败（${event.error || "未知错误"}）。请重试或改用手动听写。`,
+          cancelled
+        );
+      };
+
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    });
+  }
+
+  function cancelPlayback(): void {
+    speechToken += 1;
+    if (speechCleanup) {
+      const cleanup = speechCleanup;
+      speechCleanup = null;
+      cleanup();
+    }
+    if (waitTimer) {
+      window.clearInterval(waitTimer);
+      waitTimer = null;
+    }
+    if (waitResolve) {
+      const resolve = waitResolve;
+      waitResolve = null;
+      resolve(false);
+    }
+    countdownSeconds = null;
+    if (speechSupported()) window.speechSynthesis.cancel();
+  }
+
+  function waitForDictationInterval(milliseconds: number): Promise<boolean> {
+    countdownDeadline = Date.now() + milliseconds;
+    countdownSeconds = Math.ceil(milliseconds / 1000);
+    return new Promise((resolve) => {
+      const finish = (completed: boolean) => {
+        if (!waitResolve) return;
+        waitResolve = null;
+        if (waitTimer) {
+          window.clearInterval(waitTimer);
+          waitTimer = null;
+        }
+        countdownSeconds = null;
+        resolve(completed);
+      };
+      waitResolve = finish;
+      waitTimer = window.setInterval(() => {
+        const remaining = Math.max(0, countdownDeadline - Date.now());
+        countdownSeconds = Math.ceil(remaining / 1000);
+        if (remaining <= 0) finish(true);
+      }, 250);
+    });
+  }
+
+  function reportPlaybackFailure(message: string): void {
+    playbackState = "error";
+    countdownSeconds = null;
+    if (playbackMode === "auto") autoPaused = true;
+    playbackNotice = message;
+  }
+
+  async function speakCurrentOnce(): Promise<void> {
+    const text = currentAnswerText(currentGrading);
+    if (!text) return;
+    cancelPlayback();
+    playbackNotice = "";
+    playbackState = "speaking";
+    const result = await playDictationSpeech(text);
+    if (result.cancelled) return;
+    if (!result.ok) {
+      reportPlaybackFailure(result.message || "朗读失败，请重试。");
+      return;
+    }
+    playbackState = "idle";
+  }
+
+  async function runAutoPlayback(): Promise<void> {
+    if (
+      phase !== "dictation" ||
+      playbackMode !== "auto" ||
+      autoPaused ||
+      flowCompleted ||
+      !currentGrading
+    ) {
+      return;
+    }
+
+    const index = gradingIndex;
+    const text = currentAnswerText(currentGrading);
+    playbackState = "speaking";
+    countdownSeconds = null;
+    playbackNotice = "";
+    const result = await playDictationSpeech(text);
+    if (
+      result.cancelled ||
+      phase !== "dictation" ||
+      playbackMode !== "auto" ||
+      autoPaused ||
+      flowCompleted ||
+      gradingIndex !== index
+    ) {
+      return;
+    }
+    if (!result.ok) {
+      reportPlaybackFailure(result.message || "朗读失败，请重试。");
+      return;
+    }
+
+    const pauseSeconds = dictationPauseSeconds(text);
+    playbackState = "waiting";
+    const intervalCompleted = await waitForDictationInterval(
+      pauseSeconds * 1000
+    );
+    if (
+      !intervalCompleted ||
+      phase !== "dictation" ||
+      playbackMode !== "auto" ||
+      autoPaused ||
+      flowCompleted ||
+      gradingIndex !== index
+    ) {
+      return;
+    }
+
+    if (index >= grading.length - 1) {
+      finishDictationFlow();
+      return;
+    }
+
+    gradingIndex = index + 1;
+    answerVisible = false;
+    await tick();
+    await runAutoPlayback();
+  }
+
+  async function startAutoPlayback(): Promise<void> {
+    if (
+      playbackMode === "auto" &&
+      !autoPaused &&
+      (playbackState === "speaking" || playbackState === "waiting")
+    ) {
+      return;
+    }
+    cancelPlayback();
+    playbackMode = "auto";
+    autoPaused = false;
+    playbackState = "idle";
+    playbackNotice = "";
+    flowCompleted = false;
+    showMissing = false;
+    await runAutoPlayback();
+  }
+
+  function selectManualPlayback(): void {
+    cancelPlayback();
+    playbackMode = "manual";
+    autoPaused = false;
+    playbackState = "idle";
+    playbackNotice = "";
+  }
+
+  function pauseAutoPlayback(): void {
+    if (
+      playbackMode !== "auto" ||
+      autoPaused ||
+      flowCompleted ||
+      (playbackState !== "speaking" && playbackState !== "waiting")
+    ) {
+      return;
+    }
+    const frozenSeconds = countdownSeconds;
+    cancelPlayback();
+    autoPaused = true;
+    playbackState = "paused";
+    countdownSeconds = frozenSeconds;
+    playbackNotice =
+      frozenSeconds === null
+        ? "自动播放已暂停，当前语音已停止。"
+        : `自动播放已暂停，剩余 ${frozenSeconds} 秒计时已冻结。`;
+  }
+
+  async function resumeAutoPlayback(): Promise<void> {
+    if (playbackMode !== "auto" || !autoPaused || flowCompleted) return;
+    autoPaused = false;
+    playbackState = "idle";
+    playbackNotice = "";
+    cancelPlayback();
+    await runAutoPlayback();
+  }
+
+  async function handleReadCurrent(): Promise<void> {
+    if (!currentGrading || busy) return;
+    if (playbackMode === "auto" && !autoPaused && !flowCompleted) {
+      cancelPlayback();
+      await runAutoPlayback();
+      return;
+    }
+    await speakCurrentOnce();
+  }
+
+  function finishDictationFlow(): void {
+    cancelPlayback();
+    playbackState = "finished";
+    autoPaused = false;
+    flowCompleted = true;
+    const missing = getMissingGradingItems();
+    if (missing.length) {
+      showMissing = true;
+      actionMessage = `还有 ${missing.length} 个字词未标记`;
+      return;
+    }
+    showMissing = false;
+    actionMessage = "全部字词已标记，请核对后提交。";
+  }
+
+  function jumpToMissing(index: number): void {
+    if (index < 0 || index >= grading.length) return;
+    cancelPlayback();
+    playbackMode = "manual";
+    autoPaused = false;
+    playbackState = "idle";
+    gradingIndex = index;
+    answerVisible = false;
+    flowCompleted = false;
+    playbackNotice = `已跳到第 ${index + 1} 个字词，请补标后再完成听写。`;
+  }
+
+  async function speak(text: string) {
+    if (!text) return;
+    actionMessage = "";
+    const result = await playDictationSpeech(text);
+    if (result.cancelled) return;
+    if (!result.ok) actionMessage = result.message || "朗读失败，请重试。";
   }
 
   async function loadChinesReviewItems() {
@@ -277,6 +665,13 @@
       gradingIndex = 0;
       answerVisible = false;
       resultMessage = "";
+      cancelPlayback();
+      playbackMode = "manual";
+      playbackState = "idle";
+      autoPaused = false;
+      playbackNotice = "";
+      showMissing = false;
+      flowCompleted = false;
       phase = "dictation";
     } catch (error) {
       actionMessage =
@@ -291,27 +686,64 @@
     if (!current) return;
     current.correct = correct;
     answerVisible = true;
+    if (actionMessage.startsWith("还有 ")) {
+      const remaining = getMissingGradingItems();
+      actionMessage = remaining.length
+        ? `还有 ${remaining.length} 个字词未标记`
+        : "遗漏已补齐，请完成听写后提交。";
+    }
   }
 
   function moveDictation(direction: -1 | 1) {
     const next = gradingIndex + direction;
     if (next < 0 || next >= grading.length) return;
+    const wasAuto = playbackMode === "auto";
+    cancelPlayback();
+    if (wasAuto) {
+      autoPaused = true;
+      playbackState = "paused";
+      playbackNotice =
+        "已切换字词，自动播放已暂停。点击“继续自动播放”从当前字词重新开始。";
+    } else {
+      playbackState = "idle";
+      playbackNotice = "";
+    }
     gradingIndex = next;
     answerVisible = false;
+    flowCompleted = false;
+  }
+
+  function handleDictationNext(): void {
+    if (
+      playbackMode === "manual" &&
+      gradingIndex === grading.length - 1
+    ) {
+      finishDictationFlow();
+      return;
+    }
+    moveDictation(1);
   }
 
   async function submitDictation() {
     if (busy) return;
-    const reviews = grading
-      .filter((entry) => entry.correct !== null)
-      .map((entry) => ({
-        itemId: entry.itemId,
-        result: entry.correct ? "correct" : "incorrect"
-      }));
-    if (!reviews.length) {
-      actionMessage = "请至少标记一个字词。";
+    const missing = getMissingGradingItems();
+    if (missing.length) {
+      cancelPlayback();
+      flowCompleted = true;
+      playbackState = "finished";
+      showMissing = true;
+      actionMessage = `还有 ${missing.length} 个字词未标记`;
       return;
     }
+    if (!flowCompleted) {
+      actionMessage = "请先完成听写，再提交结果。";
+      return;
+    }
+    cancelPlayback();
+    const reviews = grading.map((entry) => ({
+      itemId: entry.itemId,
+      result: entry.correct ? "correct" : "incorrect"
+    }));
     busy = true;
     try {
       for (let index = 0; index < reviews.length; index += 200) {
@@ -337,9 +769,15 @@
   }
 
   function returnToList() {
+    cancelPlayback();
     phase = "list";
     mode = dictationSource === "review" ? "review" : "new";
     actionMessage = "";
+    playbackNotice = "";
+    playbackState = "idle";
+    countdownSeconds = null;
+    showMissing = false;
+    flowCompleted = false;
     grading = [];
   }
 
@@ -357,8 +795,23 @@
     };
     updatePageSize();
     media.addEventListener("change", updatePageSize);
+    const stopWhenHidden = () => {
+      if (document.visibilityState === "hidden") {
+        if (playbackMode === "auto" && phase === "dictation") {
+          pauseAutoPlayback();
+        } else {
+          cancelPlayback();
+          playbackState = "idle";
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", stopWhenHidden);
     loadPage();
-    return () => media.removeEventListener("change", updatePageSize);
+    return () => {
+      media.removeEventListener("change", updatePageSize);
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      cancelPlayback();
+    };
   });
 </script>
 
@@ -571,6 +1024,62 @@
         <span>{dictationSource === "new" ? "今日新字词" : "复习已学字词"}</span>
         <strong>{gradingIndex + 1} / {grading.length}</strong>
       </div>
+      <div class="playback-controls">
+        <div class="playback-mode-group">
+          <span class="playback-label">播放模式</span>
+          <div class="playback-modes" role="group" aria-label="听写播放模式">
+            <button
+              type="button"
+              class:active={playbackMode === "manual"}
+              aria-pressed={playbackMode === "manual"}
+              onclick={selectManualPlayback}
+            >
+              手动播放
+            </button>
+            <button
+              type="button"
+              class:active={playbackMode === "auto"}
+              aria-pressed={playbackMode === "auto"}
+              onclick={startAutoPlayback}
+            >
+              自动播放
+            </button>
+          </div>
+        </div>
+        <button
+          class="read-current-button"
+          type="button"
+          onclick={handleReadCurrent}
+          disabled={busy}
+        >
+          朗读当前字词
+        </button>
+        {#if playbackMode === "auto"}
+          <button
+            class="pause-playback-button"
+            type="button"
+            onclick={autoPaused ? resumeAutoPlayback : pauseAutoPlayback}
+            disabled={
+              flowCompleted ||
+              (!autoPaused &&
+                playbackState !== "speaking" &&
+                playbackState !== "waiting")
+            }
+          >
+            {autoPaused ? "继续自动播放" : "暂停自动播放"}
+          </button>
+        {/if}
+      </div>
+      <p
+        class:error={playbackState === "error"}
+        class="playback-status"
+        aria-live="polite"
+      >
+        {playbackStatusText}
+      </p>
+      {#if playbackNotice}
+        <p class="playback-notice" role="alert">{playbackNotice}</p>
+      {/if}
       <div class="dictation-prompt">
         <span>{kindLabel(currentGrading)}</span>
         <p>{currentGrading.prompt}</p>
@@ -616,20 +1125,55 @@
         <button
           class="secondary-button compact-action"
           type="button"
-          disabled={gradingIndex >= grading.length - 1}
-          onclick={() => moveDictation(1)}
+          disabled={
+            gradingIndex >= grading.length - 1 &&
+            playbackMode !== "manual"
+          }
+          onclick={handleDictationNext}
         >
-          下一个
+          {playbackMode === "manual" &&
+          gradingIndex === grading.length - 1
+            ? "完成听写"
+            : "下一个"}
         </button>
       </div>
+      {#if showMissing && missingItems.length}
+        <section class="missing-panel" aria-labelledby="missing-title">
+          <div>
+            <h3 id="missing-title">
+              还有 {missingItems.length} 个字词未标记
+            </h3>
+            <p>点击遗漏项返回对应字词补标。</p>
+          </div>
+          <div class="missing-list">
+            {#each missingItems as item}
+              <button
+                type="button"
+                onclick={() => jumpToMissing(item.index)}
+              >
+                <span>第 {item.index + 1} 个</span>
+                <strong>{item.answer}</strong>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {:else if flowCompleted && allMarked}
+        <p class="completion-ready">全部字词已标记，请核对后提交。</p>
+      {/if}
       <div class="dictation-submit">
         <button
           class="primary-button"
           type="button"
-          disabled={busy || markedCount === 0}
+          disabled={busy || !flowCompleted || !allMarked}
           onclick={submitDictation}
         >
-          {busy ? "提交中…" : "提交已标记结果"}
+          {busy
+            ? "提交中…"
+            : !flowCompleted
+              ? "完成听写后可提交"
+              : !allMarked
+                ? `还差 ${missingItems.length} 个未标记`
+                : "提交已标记结果"}
         </button>
       </div>
     </div>
@@ -882,6 +1426,7 @@
   .dictation-card {
     justify-content: center;
     gap: 14px;
+    overflow-y: auto;
   }
 
   .dictation-progress {
@@ -889,6 +1434,96 @@
     justify-content: space-between;
     color: var(--ink-soft);
     font-size: 0.82rem;
+  }
+
+  .playback-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .playback-mode-group {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .playback-label {
+    flex: none;
+    color: var(--ink-soft);
+    font-size: 0.76rem;
+    font-weight: 700;
+  }
+
+  .playback-modes {
+    display: flex;
+    min-width: 0;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--chinese-pale);
+  }
+
+  .playback-modes button,
+  .read-current-button,
+  .pause-playback-button {
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--ink-soft);
+    background: transparent;
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 750;
+  }
+
+  .playback-modes button.active {
+    color: var(--ink);
+    background: #fffdf7;
+    box-shadow: 0 1px 5px rgba(61, 57, 45, 0.08);
+  }
+
+  .read-current-button,
+  .pause-playback-button {
+    border-color: var(--line);
+    color: var(--ink);
+    background: #fffdf7;
+  }
+
+  .read-current-button {
+    border-color: var(--chinese);
+    color: var(--chinese);
+  }
+
+  .playback-modes button:disabled,
+  .read-current-button:disabled,
+  .pause-playback-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  .playback-status {
+    margin: -6px 0 0;
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+    text-align: center;
+  }
+
+  .playback-status.error {
+    color: var(--error);
+  }
+
+  .playback-notice {
+    margin: 0;
+    padding: 7px 10px;
+    border-radius: 8px;
+    color: #8c7030;
+    background: #faf2dc;
+    font-size: 0.76rem;
+    text-align: center;
   }
 
   .dictation-prompt {
@@ -963,6 +1598,66 @@
   .dictation-submit {
     display: flex;
     justify-content: flex-end;
+  }
+
+  .missing-panel {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid #ead8a9;
+    border-radius: 9px;
+    background: #fffaf0;
+  }
+
+  .missing-panel h3,
+  .missing-panel p {
+    margin: 0;
+  }
+
+  .missing-panel h3 {
+    color: #8c7030;
+    font-size: 0.88rem;
+  }
+
+  .missing-panel p {
+    margin-top: 2px;
+    color: var(--ink-soft);
+    font-size: 0.72rem;
+  }
+
+  .missing-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .missing-list button {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border: 1px solid #ead8a9;
+    border-radius: 7px;
+    color: var(--ink);
+    background: #fffdf7;
+    cursor: pointer;
+  }
+
+  .missing-list span {
+    color: var(--ink-soft);
+    font-size: 0.68rem;
+  }
+
+  .missing-list strong {
+    font-size: 0.82rem;
+  }
+
+  .completion-ready {
+    margin: 0;
+    color: var(--success);
+    font-size: 0.8rem;
+    text-align: center;
   }
 
   .training-message {
@@ -1148,8 +1843,39 @@
       padding: 16px;
     }
 
+    .playback-controls {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .playback-mode-group {
+      grid-column: 1 / -1;
+      justify-content: space-between;
+    }
+
+    .read-current-button,
+    .pause-playback-button {
+      padding: 0 8px;
+    }
+
     .dictation-prompt p {
       font-size: clamp(1.7rem, 10vw, 2.8rem);
+    }
+  }
+
+  @media (max-height: 780px) {
+    .dictation-card {
+      justify-content: safe center;
+      gap: 8px;
+      padding: 12px 16px;
+    }
+
+    .dictation-prompt {
+      min-height: 120px;
+      padding: 12px;
+    }
+
+    .dictation-prompt p {
+      font-size: clamp(1.8rem, 4.5vw, 2.8rem);
     }
   }
 </style>
