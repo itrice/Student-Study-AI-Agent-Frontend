@@ -37,9 +37,13 @@
   <meta name="theme-color" content="#FFFBF0" />
 </svelte:head>
 
-<div class="site-shell" class:is-chinese={pathname === "/chinese"}>
+<div
+  class="site-shell"
+  class:is-chinese={pathname === "/chinese"}
+  class:is-home={pathname === "/"}
+>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="学习中心首页">
+    <a class="brand" href="/" aria-label="小步学习首页">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" fill="none">
           <path d="M6 9.5c3.2-2.2 6.5-2.2 10 0v14c-3.5-2.2-6.8-2.2-10 0v-14Z" />
@@ -47,7 +51,7 @@
           <path d="M11 14.5c1.6-.7 3-.5 4.2.2M11 18c1.6-.7 3-.5 4.2.2M17 14.7c1.2-.7 2.6-.9 4.2-.2M17 18.2c1.2-.7 2.6-.9 4.2-.2" />
         </svg>
       </span>
-      <span>学习中心</span>
+      <span>小步学习</span>
     </a>
 
     <nav class="desktop-nav" aria-label="主要导航">
