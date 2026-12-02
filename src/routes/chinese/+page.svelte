@@ -694,26 +694,31 @@
     }
   }
 
-  function moveDictation(direction: -1 | 1) {
+  async function moveDictation(direction: -1 | 1): Promise<void> {
     const next = gradingIndex + direction;
     if (next < 0 || next >= grading.length) return;
-    const wasAuto = playbackMode === "auto";
+    const continueAuto = playbackMode === "auto";
     cancelPlayback();
-    if (wasAuto) {
-      autoPaused = true;
-      playbackState = "paused";
-      playbackNotice =
-        "已切换字词，自动播放已暂停。点击“继续自动播放”从当前字词重新开始。";
-    } else {
-      playbackState = "idle";
-      playbackNotice = "";
-    }
     gradingIndex = next;
     answerVisible = false;
     flowCompleted = false;
+    playbackNotice = "";
+    playbackState = "idle";
+    if (!continueAuto) return;
+
+    autoPaused = false;
+    await tick();
+    if (
+      phase === "dictation" &&
+      playbackMode === "auto" &&
+      !autoPaused &&
+      gradingIndex === next
+    ) {
+      await runAutoPlayback();
+    }
   }
 
-  function handleDictationNext(): void {
+  async function handleDictationNext(): Promise<void> {
     if (
       playbackMode === "manual" &&
       gradingIndex === grading.length - 1
@@ -721,7 +726,7 @@
       finishDictationFlow();
       return;
     }
-    moveDictation(1);
+    await moveDictation(1);
   }
 
   async function submitDictation() {
