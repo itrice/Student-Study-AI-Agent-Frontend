@@ -53,7 +53,7 @@ pnpm check:pwa
 
 ## PROD 自动发布（K3s）
 
-`.github/workflows/deploy-prod.yml` 沿用主项目 `deploy/application-repo` 的 CI/CD 契约和 K3s 发布方式：
+`.github/workflows/deploy.yml` 使用应用合约和 K3s 发布清单：
 
 - PR 指向 `main` 时，在 GitHub 托管 Runner 上安装依赖、检查类型、构建并验证 PWA 产物。
 - 合并到 `main` 后，工作流构建带有提交 SHA 标签的 Docker 镜像并推送到 GHCR，再通过 `Student-Study-Runner` 发布到 K3s。部署使用不可变镜像 digest；rollout 或 smoke test 失败时会回滚。
