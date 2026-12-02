@@ -1,122 +1,451 @@
 <script lang="ts">
-  import StudyIllustration from "../lib/components/StudyIllustration.svelte";
+  import { onMount } from "svelte";
   import SubjectCard from "../lib/components/SubjectCard.svelte";
+  import { api } from "../lib/api";
 
-  const weekDays = [
-    { label: "一", done: true },
-    { label: "二", done: true },
-    { label: "三", done: true },
-    { label: "四", done: true },
-    { label: "五", done: false, today: true },
-    { label: "六", done: false },
-    { label: "日", done: false }
-  ];
+  interface HomeTask {
+    due: number;
+    deferred?: number;
+    reviewedToday?: number;
+    total?: number;
+    mastered?: number;
+  }
+
+  interface HomeSummary {
+    date: string;
+    quote: string;
+    totalDays: number;
+    week: Array<{
+      date: string;
+      active: boolean;
+      math: boolean;
+      vocab: boolean;
+    }>;
+    tasks: {
+      chinese: HomeTask;
+      english: HomeTask;
+      math: HomeTask;
+    };
+  }
+
+  interface VocabSettings {
+    textbooks: {
+      chinese: number | null;
+      english: number | null;
+    };
+  }
+
+  interface TrainingPlan {
+    subject: "chinese" | "english";
+    textbookName: string;
+    totalWords: number;
+    todayNewCount: number;
+    dueReviewCount: number;
+    activeReviewCount: number;
+    masteredReviewCount: number;
+  }
+
+  interface DailyFeedback {
+    totals: {
+      attempts: number;
+      correctAttempts: number;
+    };
+  }
+
+  type SubjectStatus = "done" | "pending" | "empty";
+
+  interface SubjectView {
+    kind: "chinese" | "math" | "english";
+    label: string;
+    name: string;
+    href: string;
+    status: SubjectStatus;
+    progress: number;
+    metrics: Array<{ label: string; value: number | string }>;
+  }
+
+  let loading = $state(true);
+  let loadError = $state("");
+  let home = $state<HomeSummary | null>(null);
+  let chinesePlan = $state<TrainingPlan | null>(null);
+  let englishPlan = $state<TrainingPlan | null>(null);
+  let daily = $state<DailyFeedback | null>(null);
+  let requestId = 0;
+
+  function percent(mastered: number, total: number) {
+    return total > 0 ? Math.round((mastered / total) * 100) : 0;
+  }
+
+  function activeStreak(summary: HomeSummary | null) {
+    if (!summary?.week?.length) return "0";
+    let days = 0;
+    for (let index = summary.week.length - 1; index >= 0; index -= 1) {
+      if (!summary.week[index].active) break;
+      days += 1;
+    }
+    return days === 7 && summary.totalDays > 7 ? "7+" : String(days);
+  }
+
+  async function loadPlan(
+    subject: "chinese" | "english",
+    textbookId: number | null
+  ) {
+    if (!textbookId) return null;
+    try {
+      return await api<TrainingPlan>(
+        `/vocab/training-plan?subject=${subject}&textbookId=${textbookId}`
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadHome() {
+    const currentRequest = ++requestId;
+    loading = true;
+    loadError = "";
+    try {
+      const nextHome = await api<HomeSummary>("/home/summary");
+      const [settings, nextDaily] = await Promise.all([
+        api<VocabSettings>("/vocab/settings"),
+        api<DailyFeedback>(
+          `/feedback/daily?date=${encodeURIComponent(nextHome.date)}`
+        ).catch(() => null)
+      ]);
+      const [nextChinesePlan, nextEnglishPlan] = await Promise.all([
+        loadPlan("chinese", settings.textbooks.chinese),
+        loadPlan("english", settings.textbooks.english)
+      ]);
+      if (currentRequest !== requestId) return;
+      home = nextHome;
+      daily = nextDaily;
+      chinesePlan = nextChinesePlan;
+      englishPlan = nextEnglishPlan;
+    } catch (error) {
+      if (currentRequest === requestId) {
+        loadError =
+          error instanceof Error ? error.message : "首页数据加载失败";
+      }
+    } finally {
+      if (currentRequest === requestId) loading = false;
+    }
+  }
+
+  let subjectViews = $derived.by<SubjectView[]>(() => {
+    if (!home) return [];
+    const chineseTask =
+      Boolean(chinesePlan) &&
+      ((chinesePlan?.todayNewCount || 0) > 0 ||
+        (chinesePlan?.dueReviewCount || 0) > 0 ||
+        (home.tasks.chinese.reviewedToday || 0) > 0);
+    const englishTask =
+      Boolean(englishPlan) &&
+      ((englishPlan?.todayNewCount || 0) > 0 ||
+        (englishPlan?.dueReviewCount || 0) > 0 ||
+        (home.tasks.english.reviewedToday || 0) > 0);
+    const mathAttempts = daily?.totals.attempts || 0;
+    const mathTask = (home.tasks.math.due || 0) > 0 || mathAttempts > 0;
+    const chineseDone =
+      chineseTask && (home.tasks.chinese.reviewedToday || 0) > 0;
+    const englishDone =
+      englishTask && (home.tasks.english.reviewedToday || 0) > 0;
+    const mathDone = mathTask && mathAttempts > 0;
+    return [
+      {
+        kind: "chinese",
+        label: "语文",
+        name: "语文字词",
+        href: "/chinese",
+        status: chineseDone ? "done" : chineseTask ? "pending" : "empty",
+        progress: percent(
+          chinesePlan?.masteredReviewCount || 0,
+          chinesePlan?.totalWords || 0
+        ),
+        metrics: [
+          {
+            label: "今日新字词",
+            value: chinesePlan ? chinesePlan.todayNewCount : "—"
+          },
+          {
+            label: "待复习",
+            value: chinesePlan ? chinesePlan.dueReviewCount : "—"
+          },
+          {
+            label: "已掌握",
+            value: chinesePlan ? chinesePlan.masteredReviewCount : "—"
+          }
+        ]
+      },
+      {
+        kind: "math",
+        label: "数学",
+        name: "数学错题",
+        href: "/practice",
+        status: mathDone ? "done" : mathTask ? "pending" : "empty",
+        progress: percent(
+          home.tasks.math.mastered || 0,
+          home.tasks.math.total || 0
+        ),
+        metrics: [
+          { label: "待复习错题", value: home.tasks.math.due || 0 },
+          { label: "已复习", value: mathAttempts },
+          { label: "已掌握", value: home.tasks.math.mastered || 0 }
+        ]
+      },
+      {
+        kind: "english",
+        label: "英语",
+        name: "英语单词",
+        href: "/practice",
+        status: englishDone ? "done" : englishTask ? "pending" : "empty",
+        progress: percent(
+          englishPlan?.masteredReviewCount || 0,
+          englishPlan?.totalWords || 0
+        ),
+        metrics: [
+          {
+            label: "今日单词任务",
+            value: englishPlan ? englishPlan.todayNewCount : "—"
+          },
+          {
+            label: "待复习",
+            value: englishPlan ? englishPlan.dueReviewCount : "—"
+          },
+          {
+            label: "已掌握",
+            value: englishPlan ? englishPlan.masteredReviewCount : "—"
+          }
+        ]
+      }
+    ];
+  });
+
+  let completedToday = $derived(
+    subjectViews.filter((subject) => subject.status === "done").length
+  );
+  let streakDays = $derived(activeStreak(home));
+
+  function encouragement(kind: SubjectView["kind"]) {
+    if (kind === "chinese") return "今天的字词完成了，读一遍再收尾。";
+    if (kind === "math") return "错题复习完成，今天又弄懂了一点。";
+    return "单词任务完成，记住的越来越多。";
+  }
+
+  onMount(() => {
+    void loadHome();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void loadHome();
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  });
 </script>
 
 <svelte:head>
-  <title>学习中心 · 子鱼学习AI</title>
-  <meta
-    name="description"
-    content="学生今日学习、学科进度和本周完成情况。"
-  />
+  <title>小步学习 · 今日学习</title>
+  <meta name="description" content="今日真实学习任务、进度和每日一句。" />
 </svelte:head>
 
 <div class="home-page">
-  <section class="home-intro" aria-labelledby="home-title">
+  <header class="home-status" aria-label="今日学习概览">
     <div>
-      <p class="eyebrow">今天也慢慢来</p>
-      <h1 id="home-title">把每一步，<br />学得踏实一点。</h1>
+      <span>今日完成</span>
+      <strong>{loading ? "–" : `${completedToday}/3`}</strong>
     </div>
-    <p class="intro-note">
-      先完成今天的小任务，再去看看这一周留下的进步。
-    </p>
+    <div>
+      <span>连续学习</span>
+      <strong>{loading ? "–" : `${streakDays} 天`}</strong>
+    </div>
+  </header>
+
+  <section class="daily-quote" aria-labelledby="daily-quote-title">
+    <p class="eyebrow" id="daily-quote-title">每日一句</p>
+    <blockquote>{home?.quote || "正在读取今天的一句话…"}</blockquote>
   </section>
 
-  <section class="today-card" aria-labelledby="today-title">
-    <div class="today-copy">
-      <div class="today-heading">
-        <span class="soft-badge">今日学习</span>
-        <span class="today-time">约 18 分钟</span>
-      </div>
-      <h2 id="today-title">语文字词 <span>+</span> 数学口算</h2>
-      <p>
-        先认一认今天的词语，再做一组慢一点、准一点的口算。
-        不抢时间，把会做的题做对就好。
-      </p>
-      <div class="today-actions">
-        <a class="primary-button" href="/practice">
-          开始今日练习
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path d="m7.5 4.5 5 5.5-5 5.5" />
-          </svg>
-        </a>
-        <span>2 个小任务</span>
-      </div>
-    </div>
-    <div class="today-art">
-      <StudyIllustration />
-    </div>
-  </section>
-
-  <section class="subject-section" aria-labelledby="subjects-title">
-    <div class="section-heading">
-      <div>
-        <p class="eyebrow">学科安排</p>
-        <h2 id="subjects-title">今天练什么</h2>
-      </div>
-      <p>按自己的节奏完成，不需要一次做很多。</p>
-    </div>
-
-    <div class="subject-grid">
-      <SubjectCard
-        kind="chinese"
-        label="语文"
-        name="语文字词"
-        summary="词语积累 · 朗读与理解"
-        progress={68}
-        href="/chinese"
-      />
-      <SubjectCard
-        kind="math"
-        label="数学"
-        name="数学口算"
-        summary="口算速度 · 竖式准确率"
-        progress={52}
-        href="/practice"
-      />
-      <SubjectCard
-        kind="english"
-        label="英语"
-        name="英语单词"
-        summary="单词复习 · 听写巩固"
-        progress={74}
-        href="/practice"
-      />
-    </div>
-  </section>
-
-  <section class="week-card" aria-labelledby="week-title">
-    <div class="week-copy">
-      <p class="eyebrow">坚持记录</p>
-      <h2 id="week-title">本周完成 <strong>4</strong> 天</h2>
-      <p>已经走过一小半，保持现在的节奏。</p>
-    </div>
-    <div class="week-progress">
-      <div class="week-days" aria-label="本周完成情况">
-        {#each weekDays as day}
-          <span
-            class:done={day.done}
-            class:today={day.today}
-            aria-label={`星期${day.label}${day.done ? "已完成" : day.today ? "今天" : "未完成"}`}
-          >
-            {day.done ? "✓" : day.label}
-          </span>
-        {/each}
-      </div>
-      <div class="week-track" role="meter" aria-label="本周学习进度" aria-valuemin="0" aria-valuemax="7" aria-valuenow="4">
-        <i></i>
-      </div>
-      <span class="week-value">4 / 7 天</span>
-    </div>
-  </section>
+  {#if loadError}
+    <section class="home-load-state" role="status">
+      <p>{loadError}</p>
+      <button class="secondary-button" type="button" onclick={loadHome}>
+        重新加载
+      </button>
+    </section>
+  {:else if loading}
+    <section class="home-load-state" role="status">
+      正在加载今日学习任务…
+    </section>
+  {:else}
+    <section class="home-subjects" aria-label="学科任务">
+      {#each subjectViews as subject}
+        <SubjectCard
+          kind={subject.kind}
+          label={subject.label}
+          name={subject.name}
+          href={subject.href}
+          status={subject.status}
+          progress={subject.progress}
+          metrics={subject.metrics}
+          encouragement={subject.status === "done"
+            ? encouragement(subject.kind)
+            : ""}
+        />
+      {/each}
+    </section>
+  {/if}
 </div>
+
+<style>
+  .home-page {
+    display: grid;
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 14px;
+    overflow: hidden;
+  }
+
+  .home-status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .home-status div {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--ink-soft);
+    background: rgba(255, 253, 247, 0.74);
+    font-size: 0.78rem;
+  }
+
+  .home-status strong {
+    color: var(--ink);
+    font-size: 0.92rem;
+  }
+
+  .daily-quote {
+    padding: 16px 20px;
+    border-left: 3px solid var(--chinese);
+    border-radius: 0 10px 10px 0;
+    background: rgba(238, 242, 247, 0.58);
+  }
+
+  .daily-quote .eyebrow {
+    margin-bottom: 5px;
+  }
+
+  .daily-quote blockquote {
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(1.05rem, 2vw, 1.38rem);
+    line-height: 1.5;
+  }
+
+  .home-subjects {
+    display: grid;
+    min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .home-load-state {
+    display: grid;
+    min-height: 0;
+    place-items: center;
+    align-content: center;
+    gap: 14px;
+    border: 1px dashed var(--line-strong);
+    border-radius: 10px;
+    color: var(--ink-soft);
+    text-align: center;
+  }
+
+  .home-load-state p {
+    margin: 0;
+  }
+
+  :global(body:has(.home-page)) {
+    overflow: hidden;
+  }
+
+  :global(.site-shell.is-home) {
+    display: flex;
+    height: 100dvh;
+    flex-direction: column;
+  }
+
+  :global(.site-shell.is-home main) {
+    min-height: 0;
+    flex: 1;
+    padding: 12px 0;
+  }
+
+  :global(.site-shell.is-home .site-footer) {
+    display: none;
+  }
+
+  @media (max-width: 1100px) {
+    .home-subjects {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .home-page {
+      gap: 9px;
+    }
+
+    .home-status {
+      gap: 7px;
+    }
+
+    .home-status div {
+      min-height: 31px;
+      padding: 0 9px;
+      font-size: 0.72rem;
+    }
+
+    .daily-quote {
+      padding: 10px 12px;
+    }
+
+    .daily-quote blockquote {
+      font-size: 0.94rem;
+      line-height: 1.4;
+    }
+
+    :global(.site-shell.is-home .mobile-nav) {
+      display: none;
+    }
+
+    :global(.site-shell.is-home main) {
+      padding: 8px 0 10px;
+    }
+  }
+
+  @media (max-height: 720px) {
+    .home-page {
+      gap: 8px;
+    }
+
+    .daily-quote {
+      padding-top: 8px;
+      padding-bottom: 8px;
+    }
+
+    :global(.site-shell.is-home .topbar) {
+      min-height: 62px;
+    }
+  }
+</style>
