@@ -41,8 +41,14 @@ jq -e '
   (.deploy.rollbackOnFailure | type == "boolean")
 ' "${contract_file}" >/dev/null
 
-if [[ -n "${manifests_path}" && -d "${manifests_path}" ]]; then
-  grep -Rqs "__PLATFORM_IMAGE__" "${manifests_path}" || {
+if [[ -n "${manifests_path}" ]]; then
+  test -d "${manifests_path}" || {
+    echo "Missing manifest path: ${manifests_path}" >&2
+    exit 1
+  }
+
+  rendered_manifests="$(kubectl kustomize "${manifests_path}")"
+  grep -Fq "__PLATFORM_IMAGE__" <<< "${rendered_manifests}" || {
     echo "Manifest path must contain __PLATFORM_IMAGE__: ${manifests_path}" >&2
     exit 1
   }
