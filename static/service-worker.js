@@ -1,4 +1,4 @@
-const CACHE_NAME = "student-web-shell-v1";
+const CACHE_NAME = "student-web-shell-v2";
 const APP_SHELL = [
   "/",
   "/practice",
@@ -6,6 +6,10 @@ const APP_SHELL = [
   "/profile",
   "/parent",
   "/chinese",
+  "/math",
+  "/math/review",
+  "/math/library",
+  "/english",
   "/manifest.webmanifest",
   "/favicon.svg",
   "/icons/icon-192.png",

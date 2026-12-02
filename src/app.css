@@ -177,6 +177,14 @@ main {
   padding: 56px 0 72px;
 }
 
+.site-shell.is-math main {
+  padding: 20px 0 8px;
+}
+
+.site-shell.is-math .site-footer {
+  display: none;
+}
+
 .eyebrow {
   margin: 0 0 8px;
   color: var(--english);
@@ -759,6 +767,10 @@ main {
 
   main {
     padding: 34px 0 92px;
+  }
+
+  .site-shell.is-math main {
+    padding: 14px 0 84px;
   }
 
   .home-intro {
