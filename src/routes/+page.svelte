@@ -253,18 +253,39 @@
 <div class="home-page">
   <header class="home-status" aria-label="今日学习概览">
     <div>
+      <span class="metric-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8" />
+          <path d="m8.5 12.2 2.2 2.2 4.8-5" />
+        </svg>
+      </span>
       <span>今日完成</span>
       <strong>{loading ? "–" : `${completedToday}/3`}</strong>
     </div>
     <div>
+      <span class="metric-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M7 4v3M17 4v3M4 9h16M5 6h14a1 1 0 0 1 1 1v12H4V7a1 1 0 0 1 1-1Z" />
+          <path d="m9.5 15 1.8 1.8 3.7-4" />
+        </svg>
+      </span>
       <span>连续学习</span>
       <strong>{loading ? "–" : `${streakDays} 天`}</strong>
     </div>
   </header>
 
   <section class="daily-quote" aria-labelledby="daily-quote-title">
-    <p class="eyebrow" id="daily-quote-title">每日一句</p>
-    <blockquote>{home?.quote || "正在读取今天的一句话…"}</blockquote>
+    <span class="quote-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24">
+        <path d="M3.5 5.5c2.8-1.7 5.6-1.7 8.5 0v14c-2.9-1.7-5.7-1.7-8.5 0v-14Z" />
+        <path d="M12 5.5c2.9-1.7 5.7-1.7 8.5 0v14c-2.8-1.7-5.6-1.7-8.5 0v-14Z" />
+        <path d="M6.5 9.5c1.4-.5 2.7-.4 4 .2M6.5 13c1.4-.5 2.7-.4 4 .2M13.5 9.7c1.3-.6 2.6-.7 4-.2M13.5 13.2c1.3-.6 2.6-.7 4-.2" />
+      </svg>
+    </span>
+    <div class="quote-copy">
+      <p class="eyebrow" id="daily-quote-title">每日一句</p>
+      <blockquote>{home?.quote || "正在读取今天的一句话…"}</blockquote>
+    </div>
   </section>
 
   {#if loadError}
@@ -303,7 +324,8 @@
     display: grid;
     height: 100%;
     min-height: 0;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    align-content: start;
     gap: 14px;
     overflow: hidden;
   }
@@ -327,16 +349,52 @@
     font-size: 0.78rem;
   }
 
+  .metric-icon {
+    display: grid;
+    width: 20px;
+    height: 20px;
+    place-items: center;
+    color: var(--chinese);
+  }
+
+  .metric-icon svg,
+  .quote-icon svg {
+    width: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
   .home-status strong {
     color: var(--ink);
     font-size: 0.92rem;
   }
 
   .daily-quote {
+    display: grid;
+    min-height: 96px;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
     padding: 16px 20px;
     border-left: 3px solid var(--chinese);
     border-radius: 0 10px 10px 0;
     background: rgba(238, 242, 247, 0.58);
+  }
+
+  .quote-icon {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    margin-top: 2px;
+    color: var(--chinese);
+  }
+
+  .quote-copy {
+    min-width: 0;
   }
 
   .daily-quote .eyebrow {
@@ -348,12 +406,15 @@
     color: var(--ink);
     font-size: clamp(1.05rem, 2vw, 1.38rem);
     line-height: 1.5;
+    white-space: pre-line;
   }
 
   .home-subjects {
+    --card-height: 320px;
     display: grid;
     min-height: 0;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: var(--card-height);
     gap: 14px;
   }
 
@@ -395,13 +456,18 @@
 
   @media (max-width: 1100px) {
     .home-subjects {
+      --card-height: 160px;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: repeat(3, minmax(0, 1fr));
+      grid-template-rows: repeat(3, var(--card-height));
       gap: 8px;
     }
   }
 
   @media (max-width: 620px) {
+    .home-subjects {
+      --card-height: 170px;
+    }
+
     .home-page {
       gap: 9px;
     }
@@ -417,6 +483,7 @@
     }
 
     .daily-quote {
+      min-height: 82px;
       padding: 10px 12px;
     }
 
@@ -435,13 +502,27 @@
   }
 
   @media (max-height: 720px) {
+    .home-subjects {
+      --card-height: 108px;
+    }
+
     .home-page {
       gap: 8px;
     }
 
     .daily-quote {
+      min-height: 64px;
       padding-top: 8px;
       padding-bottom: 8px;
+    }
+
+    .daily-quote .eyebrow {
+      margin-bottom: 2px;
+    }
+
+    .daily-quote blockquote {
+      font-size: 0.9rem;
+      line-height: 1.3;
     }
 
     :global(.site-shell.is-home .topbar) {

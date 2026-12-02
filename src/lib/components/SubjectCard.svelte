@@ -41,24 +41,44 @@
 <article class={`home-subject-card home-subject-card-${kind}`}>
   <div class="card-heading">
     <span class={`subject-tag subject-tag-${kind}`}>{label}</span>
-    <span class:done={status === "done"} class="subject-status"
-      >{statusLabel}</span
-    >
+    <span class:done={status === "done"} class="subject-status">
+      <span class="status-icon" aria-hidden="true">
+        {#if status === "done"}
+          <svg viewBox="0 0 20 20">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m6.7 10.1 2 2 4.5-4.6" />
+          </svg>
+        {:else if status === "pending"}
+          <svg viewBox="0 0 20 20">
+            <circle cx="10" cy="10" r="7" />
+            <path d="M10 6.2v4.3l2.7 1.6" />
+          </svg>
+        {:else}
+          <svg viewBox="0 0 20 20">
+            <path d="M5 3.5h7l3 3v10H5z" />
+            <path d="M12 3.5v3h3M7.5 10h5M7.5 13h3" />
+          </svg>
+        {/if}
+      </span>
+      {statusLabel}
+    </span>
     <span class="subject-icon" aria-hidden="true">
       {#if kind === "chinese"}
         <svg viewBox="0 0 24 24">
-          <path d="M6 4h9l3 3v13H6z" />
-          <path d="M9 10h6M9 14h4" />
+          <path d="M4 5.5c2.5-1.5 5.3-1.5 8 0v13c-2.7-1.5-5.5-1.5-8 0v-13Z" />
+          <path d="M12 5.5c2.7-1.5 5.5-1.5 8 0v13c-2.5-1.5-5.3-1.5-8 0v-13Z" />
+          <path d="M7 9c1-.4 2-.3 3 .1M7 12c1-.4 2-.3 3 .1M14 9.1c1-.4 2-.5 3-.1M14 12.1c1-.4 2-.5 3-.1" />
         </svg>
       {:else if kind === "math"}
         <svg viewBox="0 0 24 24">
-          <path d="M5 5h14v14H5z" />
-          <path d="M8 9h3M9.5 7.5v3M13 9h3M8 15h3M13 14l3 3M16 14l-3 3" />
+          <path d="M4.5 17.5 9 8l4.5 9.5h-9Z" />
+          <circle cx="17.5" cy="8" r="3" />
+          <path d="M4 20h16M5 17.5h2M8 12h2M10.5 17.5h2" />
         </svg>
       {:else}
         <svg viewBox="0 0 24 24">
-          <path d="M4 6h9M8 4v2.2M11 6.2c-.3 4-3 7-7 8.2" />
-          <path d="m12 20 4-9 4 9M13.5 17h5" />
+          <path d="M4 5.5h16v10H10l-4 3v-3H4v-10Z" />
+          <path d="m7.5 12 1.6-4 1.6 4M8 10.7h2.2M13 8v4M13 8h1.2a1.1 1.1 0 0 1 0 2.2H13M13 10.2h1.4a1.1 1.1 0 0 1 0 2.2H13" />
         </svg>
       {/if}
     </span>
@@ -94,7 +114,7 @@
 
   <div class="card-footer">
     {#if encouragement}
-      <span class="encouragement">✓ {encouragement}</span>
+      <span class="encouragement">{encouragement}</span>
     {:else}
       <span class="encouragement-placeholder"></span>
     {/if}
@@ -110,6 +130,7 @@
 <style>
   .home-subject-card {
     display: flex;
+    height: 100%;
     min-width: 0;
     min-height: 0;
     flex-direction: column;
@@ -152,6 +173,9 @@
   }
 
   .subject-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: var(--ink-soft);
     font-size: 0.73rem;
     white-space: nowrap;
@@ -160,6 +184,22 @@
   .subject-status.done {
     color: var(--success);
     font-weight: 700;
+  }
+
+  .status-icon {
+    display: grid;
+    width: 18px;
+    height: 18px;
+    place-items: center;
+  }
+
+  .status-icon svg {
+    width: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   .subject-icon {
@@ -411,17 +451,17 @@
 
   @media (max-height: 720px) and (max-width: 1100px) {
     .home-subject-card {
-      gap: 2px 9px;
-      padding: 6px 10px;
+      gap: 1px 8px;
+      padding: 4px 9px;
     }
 
     .subject-tag {
-      min-height: 20px;
-      font-size: 0.64rem;
+      min-height: 18px;
+      font-size: 0.61rem;
     }
 
     .subject-status {
-      font-size: 0.62rem;
+      font-size: 0.58rem;
     }
 
     .subject-icon {
@@ -430,40 +470,40 @@
     }
 
     h2 {
-      font-size: 0.9rem;
+      font-size: 0.84rem;
     }
 
     .metric-grid div {
-      padding: 3px 5px;
+      padding: 2px 4px;
     }
 
     .metric-grid strong {
-      font-size: 0.98rem;
+      font-size: 0.9rem;
     }
 
     .metric-grid span {
-      font-size: 0.58rem;
+      font-size: 0.54rem;
     }
 
     .progress-label {
-      font-size: 0.58rem;
+      font-size: 0.54rem;
     }
 
     .progress-track {
-      height: 4px;
+      height: 3px;
     }
 
     .card-footer {
-      min-height: 16px;
+      min-height: 14px;
     }
 
     .card-footer a {
-      min-height: 20px;
-      font-size: 0.66rem;
+      min-height: 18px;
+      font-size: 0.62rem;
     }
 
     .encouragement {
-      font-size: 0.58rem;
+      font-size: 0.54rem;
     }
   }
 </style>
