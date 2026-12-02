@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "app": {
+    "name": "student-study-ai-agent-frontend",
+    "namespace": "student-study-ai-agent-frontend",
+    "deployment": "student-study-ai-agent-frontend",
+    "container": "web"
+  },
+  "ci": {
+    "workingDirectory": ".",
+    "installCommand": "pnpm install --frozen-lockfile",
+    "testCommand": "pnpm check && pnpm build && pnpm check:pwa"
+  },
+  "image": {
+    "name": "ghcr.io/itrice/student-study-ai-agent-frontend",
+    "context": ".",
+    "dockerfile": "Dockerfile",
+    "pullSecret": "ghcr-pull-frontend"
+  },
+  "deploy": {
+    "manifestsPath": "deploy/k8s/overlays/production",
+    "smokeTestCommand": "bash scripts/smoke-test.sh",
+    "timeoutSeconds": 180,
+    "rollbackOnFailure": true
+  }
+}

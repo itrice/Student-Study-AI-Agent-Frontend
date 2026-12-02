@@ -1,5 +1,10 @@
 declare global {
   namespace App {}
+
+  interface ImportMetaEnv {
+    readonly VITE_API_BASE_URL: string;
+    readonly VITE_LEGACY_APP_URL?: string;
+  }
 }
 
 declare module "$app/env" {
