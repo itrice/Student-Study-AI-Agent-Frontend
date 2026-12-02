@@ -39,10 +39,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const isApiRequest =
     url.pathname === "/api" || url.pathname.startsWith("/api/");
+  const isVocabAudioRequest = url.pathname.startsWith("/vocab-audio/");
   if (
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
-    isApiRequest
+    isApiRequest ||
+    isVocabAudioRequest
   ) {
     return;
   }

@@ -6,6 +6,11 @@
     findChineseVoice
   } from "../../lib/dictation-playback";
   import { legacySettingsUrl } from "../../lib/legacy";
+  import {
+    chineseAudioHash,
+    chineseAudioUrl,
+    loadVocabAudioManifest
+  } from "../../lib/vocab-audio";
 
   type ReviewStatus = "active" | "mastered";
   type ViewMode = "new" | "review";
@@ -18,6 +23,11 @@
     | "paused"
     | "error"
     | "finished";
+  type PlaybackResult = {
+    ok: boolean;
+    cancelled?: boolean;
+    message?: string;
+  };
 
   interface VocabSettings {
     textbooks: {
@@ -122,10 +132,12 @@
   let flowCompleted = $state(false);
   let requestId = 0;
   let speechToken = 0;
-  let speechCleanup: (() => void) | null = null;
+  let playbackCleanup: (() => void) | null = null;
   let waitTimer: number | null = null;
   let waitResolve: ((completed: boolean) => void) | null = null;
   let countdownDeadline = 0;
+  const preloadedAudio = new Map<string, HTMLAudioElement>();
+  const MAX_PRELOADED_AUDIO = 4;
 
   let todayWords = $derived(plan?.todayNewWords || []);
   let todayPageCount = $derived(
@@ -146,23 +158,15 @@
   );
   let playbackStatusText = $derived.by(() => {
     if (playbackState === "speaking") {
-      return "正在朗读当前字词，标记对错不会中断播放。";
+      return "正在播放";
     }
     if (playbackState === "waiting") {
-      return `自动播放等待 ${countdownSeconds ?? 0} 秒后进入下一词。`;
+      return `${countdownSeconds ?? 0} 秒后进入下一词`;
     }
     if (playbackState === "paused") {
-      return "自动播放已暂停，语音和计时已停止。";
+      return "自动播放已暂停";
     }
-    if (playbackState === "finished") {
-      return "本轮朗读已结束。";
-    }
-    if (playbackState === "error") {
-      return "朗读未完成，请查看下方提示。";
-    }
-    return playbackMode === "auto"
-      ? "自动播放准备就绪。"
-      : "手动播放：点击朗读，再用上一个或下一个移动。";
+    return "";
   });
   let parentSettingsLink = $derived(legacySettingsUrl("vocab-chinese"));
 
@@ -220,28 +224,87 @@
     return findChineseVoice(voices);
   }
 
-  async function playDictationSpeech(
-    text: string
-  ): Promise<{ ok: boolean; cancelled?: boolean; message?: string }> {
+  async function playPrebuiltAudio(
+    text: string,
+    token: number
+  ): Promise<PlaybackResult | null> {
+    let manifest;
+    try {
+      manifest = await loadVocabAudioManifest();
+    } catch {
+      return null;
+    }
+    if (token !== speechToken) return { ok: false, cancelled: true };
+
+    const hash = chineseAudioHash(manifest, text);
+    if (!hash) return null;
+    const url = chineseAudioUrl(hash);
+    let audio = preloadedAudio.get(url);
+    if (!audio) {
+      audio = new Audio(url);
+      audio.preload = "auto";
+      preloadedAudio.set(url, audio);
+    }
+
+    try {
+      audio.currentTime = 0;
+    } catch {
+      // Some browsers do not allow seeking before metadata is ready.
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const startTimer = window.setTimeout(() => finish(false), 4000);
+
+      const stopAudio = () => {
+        audio.pause();
+        try {
+          audio.currentTime = 0;
+        } catch {
+          // Ignore reset failures for media that failed before metadata loaded.
+        }
+      };
+      const finish = (ok: boolean, cancelled = false) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(startTimer);
+        if (!ok) stopAudio();
+        audio.onplaying = null;
+        audio.onended = null;
+        audio.onerror = null;
+        if (playbackCleanup === cleanup) playbackCleanup = null;
+        resolve({ ok, cancelled });
+      };
+      const cleanup = () => finish(false, true);
+      playbackCleanup = cleanup;
+
+      audio.onplaying = () => window.clearTimeout(startTimer);
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+      audio.play().catch(() => finish(false));
+    });
+  }
+
+  async function playBrowserSpeech(
+    text: string,
+    token: number
+  ): Promise<PlaybackResult> {
     if (!text) {
       return { ok: false, message: "当前字词缺少可朗读内容。" };
     }
     if (!speechSupported()) {
       return {
         ok: false,
-        message:
-          "当前浏览器不支持语音朗读。请改用支持中文语音的浏览器，或使用手动听写。"
+        message: "当前设备无法播放语音，请使用手动听写。"
       };
     }
 
-    const token = ++speechToken;
     const voice = await loadChineseVoice();
     if (token !== speechToken) return { ok: false, cancelled: true };
     if (!voice) {
       return {
         ok: false,
-        message:
-          "当前浏览器没有可用的中文语音。请安装中文语音或改用支持中文朗读的浏览器。"
+        message: "当前设备无法播放语音，请使用手动听写。"
       };
     }
 
@@ -255,7 +318,7 @@
       const startTimer = window.setTimeout(() => {
         finish(
           false,
-          "朗读没有开始，浏览器可能阻止了播放。请点击“朗读当前字词”或“继续自动播放”。"
+          "播放未开始，请点击“朗读当前字词”重试或使用手动听写。"
         );
       }, 3000);
 
@@ -267,11 +330,11 @@
         if (settled) return;
         settled = true;
         window.clearTimeout(startTimer);
-        if (speechCleanup === cleanup) speechCleanup = null;
+        if (playbackCleanup === cleanup) playbackCleanup = null;
         resolve({ ok, message, cancelled });
       };
       const cleanup = () => finish(false, undefined, true);
-      speechCleanup = cleanup;
+      playbackCleanup = cleanup;
 
       utterance.onstart = () => window.clearTimeout(startTimer);
       utterance.onend = () => finish(true);
@@ -282,7 +345,7 @@
           false,
           cancelled
             ? undefined
-            : `朗读失败（${event.error || "未知错误"}）。请重试或改用手动听写。`,
+            : "播放失败，请重试或使用手动听写。",
           cancelled
         );
       };
@@ -292,11 +355,22 @@
     });
   }
 
+  async function playDictationSpeech(text: string): Promise<PlaybackResult> {
+    if (!text) {
+      return { ok: false, message: "当前字词缺少可朗读内容。" };
+    }
+    const token = ++speechToken;
+    const prebuilt = await playPrebuiltAudio(text, token);
+    if (prebuilt && (prebuilt.ok || prebuilt.cancelled)) return prebuilt;
+    if (token !== speechToken) return { ok: false, cancelled: true };
+    return playBrowserSpeech(text, token);
+  }
+
   function cancelPlayback(): void {
     speechToken += 1;
-    if (speechCleanup) {
-      const cleanup = speechCleanup;
-      speechCleanup = null;
+    if (playbackCleanup) {
+      const cleanup = playbackCleanup;
+      playbackCleanup = null;
       cleanup();
     }
     if (waitTimer) {
@@ -310,6 +384,50 @@
     }
     countdownSeconds = null;
     if (speechSupported()) window.speechSynthesis.cancel();
+  }
+
+  async function preloadUpcomingAudio(
+    items: readonly GradingItem[],
+    startIndex: number
+  ): Promise<void> {
+    let manifest;
+    try {
+      manifest = await loadVocabAudioManifest();
+    } catch {
+      return;
+    }
+    for (const item of items.slice(
+      startIndex,
+      startIndex + MAX_PRELOADED_AUDIO
+    )) {
+      const text = currentAnswerText(item);
+      const hash = chineseAudioHash(manifest, text);
+      if (!hash) continue;
+      const url = chineseAudioUrl(hash);
+      if (preloadedAudio.has(url)) continue;
+      const audio = new Audio(url);
+      audio.preload = "auto";
+      preloadedAudio.set(url, audio);
+      audio.load();
+    }
+    while (preloadedAudio.size > MAX_PRELOADED_AUDIO) {
+      const oldestUrl = preloadedAudio.keys().next().value;
+      if (!oldestUrl) break;
+      const oldest = preloadedAudio.get(oldestUrl);
+      oldest?.pause();
+      oldest?.removeAttribute("src");
+      oldest?.load();
+      preloadedAudio.delete(oldestUrl);
+    }
+  }
+
+  function clearPreloadedAudio(): void {
+    for (const audio of preloadedAudio.values()) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    preloadedAudio.clear();
   }
 
   function waitForDictationInterval(milliseconds: number): Promise<boolean> {
@@ -412,6 +530,7 @@
 
     gradingIndex = index + 1;
     answerVisible = false;
+    void preloadUpcomingAudio(grading, gradingIndex);
     await tick();
     await runAutoPlayback();
   }
@@ -451,15 +570,11 @@
     ) {
       return;
     }
-    const frozenSeconds = countdownSeconds;
     cancelPlayback();
     autoPaused = true;
     playbackState = "paused";
-    countdownSeconds = frozenSeconds;
-    playbackNotice =
-      frozenSeconds === null
-        ? "自动播放已暂停，当前语音已停止。"
-        : `自动播放已暂停，剩余 ${frozenSeconds} 秒计时已冻结。`;
+    countdownSeconds = null;
+    playbackNotice = "";
   }
 
   async function resumeAutoPlayback(): Promise<void> {
@@ -489,11 +604,11 @@
     const missing = getMissingGradingItems();
     if (missing.length) {
       showMissing = true;
-      actionMessage = `还有 ${missing.length} 个字词未标记`;
+      actionMessage = "";
       return;
     }
     showMissing = false;
-    actionMessage = "全部字词已标记，请核对后提交。";
+    actionMessage = "";
   }
 
   function jumpToMissing(index: number): void {
@@ -505,7 +620,7 @@
     gradingIndex = index;
     answerVisible = false;
     flowCompleted = false;
-    playbackNotice = `已跳到第 ${index + 1} 个字词，请补标后再完成听写。`;
+    playbackNotice = "";
   }
 
   async function speak(text: string) {
@@ -666,6 +781,7 @@
       answerVisible = false;
       resultMessage = "";
       cancelPlayback();
+      clearPreloadedAudio();
       playbackMode = "manual";
       playbackState = "idle";
       autoPaused = false;
@@ -673,6 +789,7 @@
       showMissing = false;
       flowCompleted = false;
       phase = "dictation";
+      void preloadUpcomingAudio(grading, 0);
     } catch (error) {
       actionMessage =
         error instanceof Error ? error.message : "听写队列加载失败。";
@@ -704,6 +821,7 @@
     flowCompleted = false;
     playbackNotice = "";
     playbackState = "idle";
+    void preloadUpcomingAudio(grading, next);
     if (!continueAuto) return;
 
     autoPaused = false;
@@ -737,14 +855,12 @@
       flowCompleted = true;
       playbackState = "finished";
       showMissing = true;
-      actionMessage = `还有 ${missing.length} 个字词未标记`;
-      return;
-    }
-    if (!flowCompleted) {
-      actionMessage = "请先完成听写，再提交结果。";
+      actionMessage = "";
       return;
     }
     cancelPlayback();
+    showMissing = false;
+    actionMessage = "";
     const reviews = grading.map((entry) => ({
       itemId: entry.itemId,
       result: entry.correct ? "correct" : "incorrect"
@@ -775,6 +891,7 @@
 
   function returnToList() {
     cancelPlayback();
+    clearPreloadedAudio();
     phase = "list";
     mode = dictationSource === "review" ? "review" : "new";
     actionMessage = "";
@@ -800,6 +917,7 @@
     };
     updatePageSize();
     media.addEventListener("change", updatePageSize);
+    void loadVocabAudioManifest().catch(() => undefined);
     const stopWhenHidden = () => {
       if (document.visibilityState === "hidden") {
         if (playbackMode === "auto" && phase === "dictation") {
@@ -816,6 +934,7 @@
       media.removeEventListener("change", updatePageSize);
       document.removeEventListener("visibilitychange", stopWhenHidden);
       cancelPlayback();
+      clearPreloadedAudio();
     };
   });
 </script>
@@ -1075,13 +1194,11 @@
           </button>
         {/if}
       </div>
-      <p
-        class:error={playbackState === "error"}
-        class="playback-status"
-        aria-live="polite"
-      >
-        {playbackStatusText}
-      </p>
+      {#if playbackStatusText}
+        <p class="playback-status" aria-live="polite">
+          {playbackStatusText}
+        </p>
+      {/if}
       {#if playbackNotice}
         <p class="playback-notice" role="alert">{playbackNotice}</p>
       {/if}
@@ -1169,16 +1286,10 @@
         <button
           class="primary-button"
           type="button"
-          disabled={busy || !flowCompleted || !allMarked}
+          disabled={busy}
           onclick={submitDictation}
         >
-          {busy
-            ? "提交中…"
-            : !flowCompleted
-              ? "完成听写后可提交"
-              : !allMarked
-                ? `还差 ${missingItems.length} 个未标记`
-                : "提交已标记结果"}
+          {busy ? "提交中…" : "提交听写结果"}
         </button>
       </div>
     </div>
@@ -1515,10 +1626,6 @@
     color: var(--ink-soft);
     font-size: 0.74rem;
     text-align: center;
-  }
-
-  .playback-status.error {
-    color: var(--error);
   }
 
   .playback-notice {

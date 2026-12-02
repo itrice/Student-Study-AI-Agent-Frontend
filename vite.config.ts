@@ -14,6 +14,10 @@ export default defineConfig(({ mode }) => {
     target: env.API_PROXY_TARGET,
     changeOrigin: true
   };
+  apiProxy["/vocab-audio"] = {
+    target: env.API_PROXY_TARGET,
+    changeOrigin: true
+  };
 
   return {
     plugins: [

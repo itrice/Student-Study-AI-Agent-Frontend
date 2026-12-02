@@ -6,6 +6,12 @@ import {
   isChineseVoice,
   unicodeLength
 } from "../src/lib/dictation-playback.ts";
+import {
+  chineseAudioHash,
+  chineseAudioUrl,
+  loadVocabAudioManifest,
+  resetVocabAudioManifestCache
+} from "../src/lib/vocab-audio.ts";
 
 test("听写间隔按 Unicode 字符数计算", () => {
   assert.equal(dictationPauseSeconds("山"), 5);
@@ -34,4 +40,29 @@ test("只选择可用的中文语音", () => {
     findChineseVoice([{ name: "English", lang: "en-US" }]),
     null
   );
+});
+
+test("中文语音按完整词条查找并生成固定路径", () => {
+  const manifest = {
+    version: 1,
+    zh: { 山: "abc123", 月亮: "def456" }
+  };
+  assert.equal(chineseAudioHash(manifest, "山"), "abc123");
+  assert.equal(chineseAudioHash(manifest, " 月亮 "), "def456");
+  assert.equal(chineseAudioHash(manifest, "月"), null);
+  assert.equal(chineseAudioUrl("abc123"), "/vocab-audio/zh/abc123.mp3");
+});
+
+test("manifest 加载失败后可以重试", async () => {
+  resetVocabAudioManifestCache();
+  let calls = 0;
+  const fetcher = async () => {
+    calls += 1;
+    if (calls === 1) return new Response(null, { status: 404 });
+    return Response.json({ version: 1, zh: { 山: "abc123" } });
+  };
+  await assert.rejects(() => loadVocabAudioManifest(fetcher));
+  const manifest = await loadVocabAudioManifest(fetcher);
+  assert.equal(manifest.zh["山"], "abc123");
+  assert.equal(calls, 2);
 });
