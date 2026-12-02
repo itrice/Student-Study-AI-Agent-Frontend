@@ -242,8 +242,7 @@ jobs:
             kubectl -n "${NAMESPACE}" logs \
               "deployment/${DEPLOYMENT}" --tail=100 ||
               echo "Unable to retrieve deployment logs." >&2
-            if ! kubectl -n "${NAMESPACE}" rollout undo \
-              "deployment/${DEPLOYMENT}"; then
+            if ! bash scripts/rollback-deployment.sh "${NAMESPACE}" "${DEPLOYMENT}"; then
               echo "Deployment failed and automatic rollback also failed." >&2
             fi
             exit 1
@@ -254,6 +253,7 @@ jobs:
         env:
           SMOKE_TEST_COMMAND: ${{ needs.validate.outputs.smoke_test_command }}
           SMOKE_TEST_URL: ${{ needs.validate.outputs.smoke_test_url }}
+          SMOKE_TEST_INGRESS_IP: ${{ vars.K3S_INGRESS_IP || '192.168.1.66' }}
           ROLLBACK_ON_FAILURE: ${{ needs.validate.outputs.rollback_on_failure }}
           NAMESPACE: ${{ needs.validate.outputs.namespace }}
           DEPLOYMENT: ${{ needs.validate.outputs.deployment }}
@@ -261,7 +261,7 @@ jobs:
           set -euo pipefail
           if ! bash -euo pipefail -c "${SMOKE_TEST_COMMAND}"; then
             if [[ "${ROLLBACK_ON_FAILURE}" == "true" ]]; then
-              if ! kubectl -n "${NAMESPACE}" rollout undo "deployment/${DEPLOYMENT}"; then
+              if ! bash scripts/rollback-deployment.sh "${NAMESPACE}" "${DEPLOYMENT}"; then
                 echo "Smoke test failed and automatic rollback also failed." >&2
               fi
             fi
