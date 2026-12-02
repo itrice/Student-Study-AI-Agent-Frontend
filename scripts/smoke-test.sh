@@ -18,12 +18,22 @@ if [[ -n "${SMOKE_TEST_INGRESS_IP:-}" ]]; then
   curl_resolve=(--resolve "${host}:${port}:${SMOKE_TEST_INGRESS_IP}")
 fi
 
-curl --noproxy '*' "${curl_resolve[@]}" --fail --silent --show-error --retry 10 --retry-connrefused \
-  --retry-delay 3 --max-time 10 "${base_url}/" --output /dev/null
+check_url() {
+  local url="$1"
+
+  if ! curl --noproxy '*' "${curl_resolve[@]}" \
+    --fail --silent --show-error \
+    --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 20 \
+    --max-time 10 "${url}" --output /dev/null; then
+    echo "Smoke test failed for ${url}" >&2
+    return 1
+  fi
+}
+
+check_url "${base_url}/"
 
 for path in /practice /mistakes /profile /parent /service-worker.js /api/health; do
-  curl --noproxy '*' "${curl_resolve[@]}" --fail --silent --show-error --max-time 10 \
-    "${base_url}${path}" --output /dev/null
+  check_url "${base_url}${path}"
 done
 
 echo "Smoke test passed: ${base_url}"
