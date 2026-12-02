@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.repository }}-production
+  group: ${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -30,6 +30,8 @@ jobs:
       pull_secret: ${{ steps.contract.outputs.pull_secret }}
       manifests_path: ${{ steps.contract.outputs.manifests_path }}
       smoke_test_command: ${{ steps.contract.outputs.smoke_test_command }}
+      smoke_test_url: ${{ steps.contract.outputs.smoke_test_url }}
+      legacy_app_url: ${{ steps.contract.outputs.legacy_app_url }}
       timeout_seconds: ${{ steps.contract.outputs.timeout_seconds }}
       rollback_on_failure: ${{ steps.contract.outputs.rollback_on_failure }}
     steps:
@@ -51,15 +53,33 @@ jobs:
           set -euo pipefail
           bash scripts/validate-platform-contract.sh .platform-ci.json
 
-          printf 'environment=production\n' >> "${GITHUB_OUTPUT}"
-          printf 'namespace=%s\n' "$(jq -r '.app.namespace' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            target_branch="${GITHUB_BASE_REF}"
+          else
+            target_branch="${GITHUB_REF_NAME}"
+          fi
+
+          case "${target_branch}" in
+            dev) target_environment="dev" ;;
+            *) target_environment="production" ;;
+          esac
+
+          for environment in dev production; do
+            manifests_path="$(jq -r ".deploy.environments.${environment}.manifestsPath" .platform-ci.json)"
+            bash scripts/validate-platform-contract.sh .platform-ci.json "${manifests_path}"
+          done
+
+          printf 'environment=%s\n' "${target_environment}" >> "${GITHUB_OUTPUT}"
+          printf 'namespace=%s\n' "$(jq -r ".deploy.environments.${target_environment}.namespace" .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'deployment=%s\n' "$(jq -r '.app.deployment' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'image_name=%s\n' "$(jq -r '.image.name' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'image_context=%s\n' "$(jq -r '.image.context' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'dockerfile=%s\n' "$(jq -r '.image.dockerfile' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'pull_secret=%s\n' "$(jq -r '.image.pullSecret' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
-          printf 'manifests_path=%s\n' "$(jq -r '.deploy.manifestsPath' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
+          printf 'manifests_path=%s\n' "$(jq -r ".deploy.environments.${target_environment}.manifestsPath" .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'smoke_test_command=%s\n' "$(jq -r '.deploy.smokeTestCommand' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
+          printf 'smoke_test_url=%s\n' "$(jq -r ".deploy.environments.${target_environment}.smokeTestUrl" .platform-ci.json)" >> "${GITHUB_OUTPUT}"
+          printf 'legacy_app_url=%s\n' "$(jq -r ".deploy.environments.${target_environment}.legacyAppUrl" .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'timeout_seconds=%s\n' "$(jq -r '.deploy.timeoutSeconds' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
           printf 'rollback_on_failure=%s\n' "$(jq -r '.deploy.rollbackOnFailure' .platform-ci.json)" >> "${GITHUB_OUTPUT}"
 
@@ -100,10 +120,12 @@ jobs:
           IMAGE_NAME: ${{ needs.validate.outputs.image_name }}
           IMAGE_CONTEXT: ${{ needs.validate.outputs.image_context }}
           DOCKERFILE: ${{ needs.validate.outputs.dockerfile }}
+          DEPLOY_ENV: ${{ needs.validate.outputs.environment }}
+          LEGACY_APP_URL: ${{ needs.validate.outputs.legacy_app_url }}
         shell: bash
         run: |
           set -euo pipefail
-          image_tag="sha-${GITHUB_SHA::12}"
+          image_tag="sha-${GITHUB_SHA::12}-${DEPLOY_ENV}"
           metadata_file="${RUNNER_TEMP}/docker-metadata.json"
 
           printf '%s' "${REGISTRY_TOKEN}" |
@@ -111,6 +133,8 @@ jobs:
 
           docker buildx build \
             --file "${DOCKERFILE}" \
+            --build-arg "DEPLOY_ENV=${DEPLOY_ENV}" \
+            --build-arg "VITE_LEGACY_APP_URL=${LEGACY_APP_URL}" \
             --tag "${IMAGE_NAME}:${image_tag}" \
             --push \
             --metadata-file "${metadata_file}" \
@@ -133,7 +157,8 @@ jobs:
       - build
     runs-on:
       - self-hosted
-      - Student-Study-Runner
+      - Linux
+      - X64
     environment: ${{ needs.validate.outputs.environment }}
     timeout-minutes: 15
     permissions:
@@ -217,8 +242,7 @@ jobs:
             kubectl -n "${NAMESPACE}" logs \
               "deployment/${DEPLOYMENT}" --tail=100 ||
               echo "Unable to retrieve deployment logs." >&2
-            if ! kubectl -n "${NAMESPACE}" rollout undo \
-              "deployment/${DEPLOYMENT}"; then
+            if ! bash scripts/rollback-deployment.sh "${NAMESPACE}" "${DEPLOYMENT}"; then
               echo "Deployment failed and automatic rollback also failed." >&2
             fi
             exit 1
@@ -228,6 +252,8 @@ jobs:
         shell: bash
         env:
           SMOKE_TEST_COMMAND: ${{ needs.validate.outputs.smoke_test_command }}
+          SMOKE_TEST_URL: ${{ needs.validate.outputs.smoke_test_url }}
+          SMOKE_TEST_INGRESS_IP: ${{ vars.K3S_INGRESS_IP || '192.168.1.66' }}
           ROLLBACK_ON_FAILURE: ${{ needs.validate.outputs.rollback_on_failure }}
           NAMESPACE: ${{ needs.validate.outputs.namespace }}
           DEPLOYMENT: ${{ needs.validate.outputs.deployment }}
@@ -235,7 +261,7 @@ jobs:
           set -euo pipefail
           if ! bash -euo pipefail -c "${SMOKE_TEST_COMMAND}"; then
             if [[ "${ROLLBACK_ON_FAILURE}" == "true" ]]; then
-              if ! kubectl -n "${NAMESPACE}" rollout undo "deployment/${DEPLOYMENT}"; then
+              if ! bash scripts/rollback-deployment.sh "${NAMESPACE}" "${DEPLOYMENT}"; then
                 echo "Smoke test failed and automatic rollback also failed." >&2
               fi
             fi

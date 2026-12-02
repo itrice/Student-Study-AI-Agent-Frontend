@@ -2,7 +2,6 @@
   "schemaVersion": 1,
   "app": {
     "name": "student-study-ai-agent-frontend",
-    "namespace": "student-study-ai-agent-frontend",
     "deployment": "student-study-ai-agent-frontend",
     "container": "web"
   },
@@ -18,7 +17,20 @@
     "pullSecret": "ghcr-pull-frontend"
   },
   "deploy": {
-    "manifestsPath": "deploy/k8s/overlays/production",
+    "environments": {
+      "dev": {
+        "namespace": "student-study-ai-agent-frontend-dev",
+        "manifestsPath": "deploy/k8s/overlays/dev",
+        "smokeTestUrl": "http://student-study-ai-agent-frontend-dev.home.arpa",
+        "legacyAppUrl": "http://student-study-ai-agent-dev.home.arpa"
+      },
+      "production": {
+        "namespace": "student-study-ai-agent-frontend",
+        "manifestsPath": "deploy/k8s/overlays/production",
+        "smokeTestUrl": "http://student-study-ai-agent-frontend.home.arpa",
+        "legacyAppUrl": "http://student-study-ai-agent.home.arpa"
+      }
+    },
     "smokeTestCommand": "bash scripts/smoke-test.sh",
     "timeoutSeconds": 180,
     "rollbackOnFailure": true
