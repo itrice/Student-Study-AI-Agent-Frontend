@@ -157,10 +157,16 @@
   }
 
   .summary {
+    display: -webkit-box;
+    overflow: hidden;
     margin: 0;
     color: var(--ink-soft);
     font-size: 0.8rem;
     line-height: 1.6;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .card-footer {
