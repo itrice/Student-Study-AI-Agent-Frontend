@@ -1447,7 +1447,7 @@
     gap: 4px;
     padding: 4px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--paper-deep);
   }
 
@@ -1484,7 +1484,7 @@
     flex-direction: column;
     padding: 20px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--card);
     box-shadow: var(--shadow);
   }
@@ -1548,7 +1548,7 @@
     gap: 2px 10px;
     padding: 9px 11px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: rgba(255, 253, 247, 0.8);
   }
 
@@ -1755,7 +1755,7 @@
     align-content: center;
     gap: 8px;
     padding: 24px;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--english-pale);
     text-align: center;
   }

@@ -477,7 +477,7 @@
 
   .review-page.is-fullscreen .review-shell,
   .review-page.is-fullscreen .review-state {
-    border-radius: 10px;
+    border-radius: var(--radius-md);
   }
 
   :global(html.math-review-fullscreen .site-shell) {
@@ -536,7 +536,7 @@
     min-height: 0;
     flex: 1;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--card);
     box-shadow: var(--shadow);
   }

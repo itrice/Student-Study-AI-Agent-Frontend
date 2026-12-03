@@ -337,9 +337,9 @@
     min-height: 40px;
     align-items: center;
     gap: 8px;
-    padding: 0 14px;
+    padding: 0 16px;
     border: 1px solid var(--line);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-pill);
     color: var(--ink-soft);
     background: var(--card);
     box-shadow: var(--shadow-sm);
@@ -370,16 +370,30 @@
   }
 
   .daily-quote {
+    position: relative;
     display: flex;
     min-height: 150px;
     flex-direction: column;
     justify-content: center;
     gap: 8px;
-    padding: 22px 24px;
-    border: 1px solid rgba(168, 216, 255, 0.32);
+    overflow: hidden;
+    padding: 24px 26px;
+    border: 1px solid rgba(143, 208, 255, 0.45);
     border-radius: var(--radius-lg);
-    background: linear-gradient(135deg, #eaf4ff 0%, #f7fbff 100%);
-    box-shadow: var(--shadow-sm);
+    background: linear-gradient(135deg, #e5f3ff 0%, #f7fbff 100%);
+    box-shadow: 0 8px 24px rgba(31, 111, 166, 0.08);
+  }
+
+  .daily-quote::after {
+    position: absolute;
+    right: -34px;
+    bottom: -46px;
+    width: 150px;
+    height: 150px;
+    border: 2px solid rgba(143, 208, 255, 0.26);
+    border-radius: 50%;
+    content: "";
+    pointer-events: none;
   }
 
   .quote-heading {
@@ -416,7 +430,7 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-auto-rows: 380px;
-    gap: 16px;
+    gap: 18px;
   }
 
   .home-load-state {

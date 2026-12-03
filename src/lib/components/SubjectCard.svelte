@@ -141,13 +141,21 @@
     min-width: 0;
     min-height: 0;
     flex-direction: column;
-    gap: 9px;
+    gap: 10px;
     overflow: hidden;
     padding: clamp(15px, 1.7vw, 22px);
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.9);
     border-radius: var(--radius-lg);
-    background: var(--card);
-    box-shadow: var(--shadow-md);
+    background:
+      radial-gradient(
+        130% 70% at 100% 0%,
+        var(--subject-pale) 0%,
+        rgba(255, 255, 255, 0) 62%
+      ),
+      var(--card);
+    box-shadow:
+      0 10px 28px rgba(31, 41, 36, 0.06),
+      0 2px 6px rgba(31, 41, 36, 0.04);
   }
 
   .home-subject-card-chinese {
@@ -176,13 +184,13 @@
 
   .subject-tag {
     display: inline-flex;
-    min-height: 26px;
+    min-height: 28px;
     align-items: center;
-    padding: 0 10px;
-    border-radius: var(--radius-sm);
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
     color: var(--subject-ink);
     background: var(--subject-pale);
-    font-size: 0.74rem;
+    font-size: 0.76rem;
     font-weight: 800;
   }
 
@@ -196,9 +204,9 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 26px;
-    padding: 0 9px;
-    border-radius: var(--radius-sm);
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-pill);
     color: var(--ink-soft);
     background: var(--paper-deep);
     font-size: 0.7rem;
@@ -229,11 +237,11 @@
 
   .subject-icon {
     display: grid;
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
     place-items: center;
     margin-left: auto;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-pill);
   }
 
   .home-subject-card-chinese .subject-icon,
@@ -317,17 +325,11 @@
   }
 
   .progress-track {
-    height: 6px;
+    height: 8px;
     overflow: hidden;
     margin-top: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-pill);
     background: var(--paper-deep);
-  }
-
-  .progress-track i {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
   }
 
   .progress-track i {
@@ -364,17 +366,18 @@
 
   .subject-action {
     display: inline-flex;
-    min-height: 34px;
+    min-height: 38px;
     flex: none;
     align-items: center;
-    gap: 3px;
-    padding: 0 14px;
+    gap: 4px;
+    padding: 0 18px;
     border: none;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-pill);
     color: var(--subject-ink);
     background: var(--subject-accent);
-    font-size: 0.78rem;
-    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(31, 41, 36, 0.08);
+    font-size: 0.8rem;
+    font-weight: 750;
     transition:
       filter 160ms ease,
       transform 160ms ease;
