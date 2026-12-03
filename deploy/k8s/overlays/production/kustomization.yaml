@@ -4,3 +4,15 @@ namespace: student-study-ai-agent-frontend
 resources:
   - namespace.yaml
   - ../../base
+patches:
+  - target:
+      version: v1
+      kind: Service
+      name: student-study-ai-agent-frontend
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer
+      - op: replace
+        path: /spec/ports/0/port
+        value: 8080

@@ -4,13 +4,5 @@ namespace: student-study-ai-agent-frontend-dev
 resources:
   - namespace.yaml
   - ../../base
+  - ingress.yaml
 patches:
-  - target:
-      group: networking.k8s.io
-      version: v1
-      kind: Ingress
-      name: student-study-ai-agent-frontend
-    patch: |-
-      - op: replace
-        path: /spec/rules/0/host
-        value: student-study-ai-agent-frontend-dev.home.arpa
