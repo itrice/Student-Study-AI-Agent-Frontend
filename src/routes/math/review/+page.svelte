@@ -320,10 +320,14 @@
       </div>
 
       <article class="question-panel">
-        <div class="question-meta">
-          <span>{question.knowledgePoint || "未分类"}</span>
-        </div>
-        <h2>{question.question || "图片题"}</h2>
+        <h2 class="question-title">
+          <span class="question-category">
+            [{question.knowledgePoint || "未分类"}]
+          </span>
+          <span class="question-title-text">
+            {question.question || "图片题"}
+          </span>
+        </h2>
         {#if question.attachments?.length}
           <div class="attachment-list">
             {#each question.attachments as attachment}
@@ -570,18 +574,24 @@
     padding: 20px;
   }
 
-  .question-meta {
-    display: flex;
-    gap: 6px;
-    color: var(--math);
-    font-size: 0.78rem;
-  }
-
   .question-panel h2 {
-    margin: 8px 0 16px;
+    margin: 0 0 16px;
     font-size: clamp(1.2rem, 2.1vw, 1.65rem);
     font-weight: 600;
     line-height: 1.7;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .question-category {
+    margin-right: 0.32em;
+    color: #567797;
+    font-size: 0.72em;
+    font-weight: 800;
+    white-space: normal;
+  }
+
+  .question-title-text {
     white-space: pre-line;
   }
 
@@ -737,6 +747,10 @@
 
     .question-panel {
       padding: 14px;
+    }
+
+    .question-category {
+      font-size: 0.66em;
     }
 
     .study-tools {
