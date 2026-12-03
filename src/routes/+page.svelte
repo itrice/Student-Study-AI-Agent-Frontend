@@ -321,12 +321,9 @@
 
 <style>
   .home-page {
-    display: grid;
-    height: 100%;
-    min-height: 0;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     gap: 16px;
-    overflow: hidden;
   }
 
   .home-status {
@@ -337,15 +334,15 @@
 
   .home-status div {
     display: inline-flex;
-    min-height: 38px;
+    min-height: 40px;
     align-items: center;
     gap: 8px;
     padding: 0 14px;
-    border: 1px solid rgba(215, 201, 176, 0.62);
-    border-radius: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
     color: var(--ink-soft);
-    background: rgba(255, 253, 247, 0.88);
-    box-shadow: 0 4px 14px rgba(61, 57, 45, 0.025);
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
     font-size: 0.8rem;
   }
 
@@ -354,7 +351,7 @@
     width: 20px;
     height: 20px;
     place-items: center;
-    color: var(--chinese);
+    color: var(--success-ink);
   }
 
   .metric-icon svg,
@@ -374,18 +371,15 @@
 
   .daily-quote {
     display: flex;
-    min-height: 104px;
+    min-height: 150px;
     flex-direction: column;
     justify-content: center;
-    gap: 7px;
-    padding: 18px 22px;
-    border: 1px solid rgba(215, 201, 176, 0.58);
-    border-left: 4px solid var(--chinese);
-    border-radius: 12px;
-    background:
-      linear-gradient(90deg, rgba(238, 242, 247, 0.78), rgba(247, 245, 238, 0.72)),
-      var(--card);
-    box-shadow: 0 7px 22px rgba(61, 57, 45, 0.035);
+    gap: 8px;
+    padding: 22px 24px;
+    border: 1px solid rgba(168, 216, 255, 0.32);
+    border-radius: var(--radius-lg);
+    background: linear-gradient(135deg, #eaf4ff 0%, #f7fbff 100%);
+    box-shadow: var(--shadow-sm);
   }
 
   .quote-heading {
@@ -399,47 +393,44 @@
     width: 20px;
     height: 20px;
     place-items: center;
-    color: var(--chinese);
+    color: var(--math-ink);
   }
 
   .daily-quote .eyebrow {
     margin: 0;
-    color: #647d98;
+    color: var(--math-ink);
     letter-spacing: 0.08em;
   }
 
   .daily-quote blockquote {
     margin: 0;
     color: var(--ink);
-    font-size: clamp(1.18rem, 1.9vw, 1.52rem);
+    font-size: clamp(1.1rem, 1.8vw, 1.4rem);
     font-weight: 550;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
     line-height: 1.55;
     white-space: pre-line;
   }
 
   .home-subjects {
     display: grid;
-    min-height: 0;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-rows: minmax(0, 1fr);
+    grid-auto-rows: 380px;
     gap: 16px;
   }
 
   .home-load-state {
     display: grid;
-    min-height: 0;
+    min-height: 380px;
     place-items: center;
     align-content: center;
     gap: 16px;
     padding: 24px;
-    border: 1px solid rgba(215, 201, 176, 0.72);
-    border-radius: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
     color: var(--ink-soft);
-    background:
-      linear-gradient(180deg, rgba(255, 253, 247, 0.98), rgba(252, 248, 239, 0.9)),
-      var(--card);
-    box-shadow: 0 12px 32px rgba(61, 57, 45, 0.05);
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
     text-align: center;
   }
 
@@ -447,20 +438,8 @@
     margin: 0;
   }
 
-  :global(body:has(.home-page)) {
-    overflow: hidden;
-  }
-
-  :global(.site-shell.is-home) {
-    display: flex;
-    height: 100dvh;
-    flex-direction: column;
-  }
-
   :global(.site-shell.is-home main) {
-    min-height: 0;
-    flex: 1;
-    padding: 14px 0;
+    padding: 18px 0 28px;
   }
 
   :global(.site-shell.is-home .site-footer) {
@@ -470,8 +449,12 @@
   @media (max-width: 1100px) {
     .home-subjects {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: repeat(3, minmax(0, 1fr));
-      gap: 8px;
+      grid-auto-rows: 300px;
+      gap: 10px;
+    }
+
+    .home-load-state {
+      min-height: 300px;
     }
   }
 
@@ -491,14 +474,22 @@
     }
 
     .daily-quote {
-      min-height: 84px;
-      gap: 5px;
-      padding: 11px 13px;
+      min-height: 110px;
+      gap: 6px;
+      padding: 14px 16px;
     }
 
     .daily-quote blockquote {
       font-size: 1.02rem;
-      line-height: 1.45;
+      line-height: 1.55;
+    }
+
+    .home-subjects {
+      grid-auto-rows: 268px;
+    }
+
+    .home-load-state {
+      min-height: 268px;
     }
 
     :global(.site-shell.is-home .mobile-nav) {
@@ -506,28 +497,28 @@
     }
 
     :global(.site-shell.is-home main) {
-      padding: 9px 0 10px;
+      padding: 10px 0 24px;
     }
   }
 
-  @media (max-height: 720px) {
+  @media (max-height: 720px) and (min-width: 1101px) {
     .home-page {
-      gap: 8px;
+      gap: 12px;
     }
 
     .daily-quote {
-      min-height: 68px;
-      gap: 3px;
-      padding: 7px 12px;
-    }
-
-    .daily-quote .eyebrow {
-      margin-bottom: 2px;
+      min-height: 110px;
+      gap: 4px;
+      padding: 12px 16px;
     }
 
     .daily-quote blockquote {
-      font-size: 0.96rem;
-      line-height: 1.35;
+      font-size: 1rem;
+      line-height: 1.4;
+    }
+
+    .home-subjects {
+      grid-auto-rows: 330px;
     }
 
     :global(.site-shell.is-home .topbar) {

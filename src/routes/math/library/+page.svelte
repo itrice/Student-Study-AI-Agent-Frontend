@@ -305,9 +305,10 @@
 
   .library-heading h1 {
     margin: 0;
-    font-size: clamp(1.8rem, 3vw, 2.7rem);
-    font-weight: 550;
-    letter-spacing: -0.04em;
+    font-family: var(--display);
+    font-size: clamp(1.6rem, 2.8vw, 2.3rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
   }
 
   .back-link {
@@ -347,7 +348,7 @@
 
   .segmented button.active {
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
   }
 
   .search-field,
@@ -365,7 +366,7 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
   }
 
   .library-state,
@@ -526,7 +527,7 @@
     height: 32px;
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: #fffdf7;
+    background: #ffffff;
     cursor: pointer;
   }
 
@@ -584,7 +585,7 @@
       inset: 72px 14px 78px;
       border: 1px solid var(--line);
       border-radius: 12px;
-      background: #fffdf7;
+      background: #ffffff;
       box-shadow: 0 18px 55px rgba(61, 57, 45, 0.2);
     }
   }
