@@ -1400,21 +1400,21 @@
     align-items: baseline;
     gap: 9px;
     margin: 0;
-    font-size: clamp(2rem, 4vw, 3.2rem);
-    font-weight: 550;
-    letter-spacing: -0.045em;
-    line-height: 1.1;
+    font-family: var(--display);
+    font-size: clamp(1.9rem, 3.6vw, 2.9rem);
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
     white-space: nowrap;
   }
 
   .subject-name {
-    color: var(--chinese);
-    font-family: "LXGW WenKai", "霞鹜文楷", "Noto Sans SC", sans-serif;
+    color: var(--chinese-ink);
     font-weight: 650;
   }
 
   .title-separator {
-    color: var(--chinese);
+    color: var(--chinese-ink);
     font-weight: 400;
   }
 
@@ -1432,11 +1432,11 @@
   .plan-summary span {
     padding: 5px 9px;
     border-radius: 8px;
-    background: rgba(238, 242, 247, 0.72);
+    background: var(--paper-deep);
   }
 
   .plan-summary strong {
-    color: var(--chinese);
+    color: var(--chinese-ink);
   }
 
   .training-tabs {
@@ -1446,8 +1446,8 @@
     gap: 4px;
     padding: 4px;
     border: 1px solid var(--line);
-    border-radius: 10px;
-    background: rgba(247, 240, 225, 0.72);
+    border-radius: var(--radius-md);
+    background: var(--paper-deep);
   }
 
   .training-tabs button,
@@ -1464,14 +1464,14 @@
   .training-tabs button.active,
   .status-tabs button.active {
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
     box-shadow: 0 2px 8px rgba(61, 57, 45, 0.06);
   }
 
   .training-tabs span,
   .status-tabs span {
     margin-left: 5px;
-    color: var(--chinese);
+    color: var(--chinese-ink);
   }
 
   .training-panel,
@@ -1483,7 +1483,7 @@
     flex-direction: column;
     padding: 20px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--card);
     box-shadow: var(--shadow);
   }
@@ -1547,7 +1547,7 @@
     gap: 2px 10px;
     padding: 9px 11px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: rgba(255, 253, 247, 0.8);
   }
 
@@ -1655,7 +1655,7 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
     cursor: pointer;
     font-size: 0.8rem;
     font-weight: 700;
@@ -1707,7 +1707,7 @@
 
   .playback-modes button.active {
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
     box-shadow: 0 1px 5px rgba(61, 57, 45, 0.08);
   }
 
@@ -1715,12 +1715,12 @@
   .pause-playback-button {
     border-color: var(--line);
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
   }
 
   .read-current-button {
-    border-color: var(--chinese);
-    color: var(--chinese);
+    border-color: var(--chinese-ink);
+    color: var(--chinese-ink);
   }
 
   .playback-modes button:disabled,
@@ -1741,8 +1741,8 @@
     margin: 0;
     padding: 7px 10px;
     border-radius: 8px;
-    color: #8c7030;
-    background: #faf2dc;
+    color: #a9702a;
+    background: #fff4e6;
     font-size: 0.76rem;
     text-align: center;
   }
@@ -1754,7 +1754,7 @@
     align-content: center;
     gap: 8px;
     padding: 24px;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--chinese-pale);
     text-align: center;
   }
@@ -1776,7 +1776,7 @@
   .text-action {
     min-height: 36px;
     border: 0;
-    color: var(--chinese);
+    color: var(--chinese-ink);
     background: transparent;
     cursor: pointer;
     font-weight: 700;
@@ -1793,7 +1793,7 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     color: var(--ink-soft);
-    background: #fffdf7;
+    background: #ffffff;
     cursor: pointer;
     font-weight: 800;
   }
@@ -1807,7 +1807,7 @@
   .dictation-marks button:last-child.active {
     border-color: var(--error);
     color: var(--error);
-    background: #fff1ed;
+    background: #fdeeeb;
   }
 
   .dictation-submit {
@@ -1819,9 +1819,9 @@
     display: grid;
     gap: 8px;
     padding: 10px;
-    border: 1px solid #ead8a9;
+    border: 1px solid #f3ddbf;
     border-radius: 9px;
-    background: #fffaf0;
+    background: #fff4e6;
   }
 
   .missing-panel h3,
@@ -1830,7 +1830,7 @@
   }
 
   .missing-panel h3 {
-    color: #8c7030;
+    color: #a9702a;
     font-size: 0.88rem;
   }
 
@@ -1852,10 +1852,10 @@
     align-items: center;
     gap: 6px;
     padding: 4px 9px;
-    border: 1px solid #ead8a9;
+    border: 1px solid #f3ddbf;
     border-radius: 7px;
     color: var(--ink);
-    background: #fffdf7;
+    background: #ffffff;
     cursor: pointer;
   }
 
@@ -1890,7 +1890,7 @@
     padding: 22px;
     border: 1px solid var(--line);
     border-radius: 12px;
-    background: #fffdf7;
+    background: #ffffff;
     box-shadow: 0 18px 55px rgba(61, 57, 45, 0.2);
   }
 
@@ -1933,8 +1933,8 @@
     height: 42px;
     place-items: center;
     border-radius: 50%;
-    color: #8c7030;
-    background: #faf2dc;
+    color: #a9702a;
+    background: #fff4e6;
     font-weight: 900;
   }
 
@@ -1952,8 +1952,8 @@
     margin: 0;
     padding: 8px 12px;
     border-radius: 8px;
-    color: #8c7030;
-    background: #faf2dc;
+    color: #a9702a;
+    background: #fff4e6;
     font-size: 0.82rem;
     text-align: center;
   }

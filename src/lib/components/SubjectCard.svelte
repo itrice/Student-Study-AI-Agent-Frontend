@@ -118,8 +118,12 @@
     {:else}
       <span class="encouragement-placeholder"></span>
     {/if}
-    <a {href} aria-label={`进入${name}`}>
-      {status === "empty" ? "查看安排" : "继续"}
+    <a class="subject-action" {href} aria-label={`进入${name}`}>
+      {status === "empty"
+        ? "查看安排"
+        : status === "done"
+          ? "继续学习"
+          : "继续"}
       <svg viewBox="0 0 20 20" aria-hidden="true">
         <path d="m7.5 4.5 5 5.5-5 5.5" />
       </svg>
@@ -129,18 +133,47 @@
 
 <style>
   .home-subject-card {
+    --subject-accent: var(--english);
+    --subject-pale: var(--english-pale);
+    --subject-ink: var(--english-ink);
     display: flex;
     height: 100%;
     min-width: 0;
     min-height: 0;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
     overflow: hidden;
-    padding: clamp(13px, 2vw, 20px);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--card);
-    box-shadow: 0 8px 24px rgba(61, 57, 45, 0.035);
+    padding: clamp(15px, 1.7vw, 22px);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    border-radius: var(--radius-lg);
+    background:
+      radial-gradient(
+        120% 78% at 100% 0%,
+        color-mix(in srgb, var(--subject-accent) 26%, #fff) 0%,
+        rgba(255, 255, 255, 0) 66%
+      ),
+      var(--card);
+    box-shadow:
+      0 12px 30px color-mix(in srgb, var(--subject-accent) 16%, rgba(31, 41, 36, 0.06)),
+      0 2px 6px rgba(31, 41, 36, 0.04);
+  }
+
+  .home-subject-card-chinese {
+    --subject-accent: var(--chinese);
+    --subject-pale: var(--chinese-pale);
+    --subject-ink: var(--chinese-ink);
+  }
+
+  .home-subject-card-math {
+    --subject-accent: var(--math);
+    --subject-pale: var(--math-pale);
+    --subject-ink: var(--math-ink);
+  }
+
+  .home-subject-card-english {
+    --subject-accent: var(--english);
+    --subject-pale: var(--english-pale);
+    --subject-ink: var(--english-ink);
   }
 
   .card-heading {
@@ -151,50 +184,50 @@
 
   .subject-tag {
     display: inline-flex;
-    min-height: 25px;
+    min-height: 28px;
     align-items: center;
-    padding: 0 9px;
-    border-radius: 8px;
-    color: #fff;
-    font-size: 0.74rem;
-    font-weight: 750;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    color: var(--subject-ink);
+    background: var(--subject-pale);
+    font-size: 0.76rem;
+    font-weight: 800;
   }
 
-  .subject-tag-chinese {
-    background: var(--chinese);
-  }
-
-  .subject-tag-math {
-    background: var(--math);
-  }
-
+  .subject-tag-chinese,
+  .subject-tag-math,
   .subject-tag-english {
-    background: var(--english);
+    background: var(--subject-pale);
   }
 
   .subject-status {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-pill);
     color: var(--ink-soft);
-    font-size: 0.73rem;
+    background: var(--paper-deep);
+    font-size: 0.7rem;
     white-space: nowrap;
   }
 
   .subject-status.done {
-    color: var(--success);
+    color: var(--success-ink);
+    background: var(--success-pale);
     font-weight: 700;
   }
 
   .status-icon {
     display: grid;
-    width: 18px;
-    height: 18px;
+    width: 17px;
+    height: 17px;
     place-items: center;
   }
 
   .status-icon svg {
-    width: 18px;
+    width: 17px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.7;
@@ -204,30 +237,25 @@
 
   .subject-icon {
     display: grid;
-    width: 30px;
-    height: 30px;
+    width: 42px;
+    height: 42px;
     place-items: center;
     margin-left: auto;
-    border-radius: 8px;
+    border-radius: var(--radius-pill);
+    box-shadow:
+      inset 0 0 0 2px rgba(255, 255, 255, 0.85),
+      0 4px 10px rgba(31, 41, 36, 0.06);
   }
 
-  .home-subject-card-chinese .subject-icon {
-    color: var(--chinese);
-    background: var(--chinese-pale);
-  }
-
-  .home-subject-card-math .subject-icon {
-    color: var(--math);
-    background: var(--math-pale);
-  }
-
+  .home-subject-card-chinese .subject-icon,
+  .home-subject-card-math .subject-icon,
   .home-subject-card-english .subject-icon {
-    color: var(--english);
-    background: var(--english-pale);
+    color: var(--subject-ink);
+    background: var(--subject-pale);
   }
 
   .subject-icon svg {
-    width: 19px;
+    width: 21px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
@@ -237,8 +265,11 @@
 
   h2 {
     margin: 0;
-    font-size: 1.18rem;
-    line-height: 1.25;
+    color: var(--ink);
+    font-size: clamp(1.25rem, 1.7vw, 1.55rem);
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
   }
 
   .metric-grid {
@@ -246,54 +277,62 @@
     flex: 1;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-height: 0;
   }
 
   .metric-grid div {
     display: grid;
+    min-height: clamp(76px, 10vh, 108px);
     min-width: 0;
-    gap: 1px;
-    padding: 8px;
-    border-radius: 8px;
-    background: rgba(247, 240, 225, 0.48);
+    align-content: center;
+    gap: 6px;
+    padding: 12px;
+    border-radius: var(--radius-md);
+    background: var(--subject-pale);
   }
 
   .metric-grid strong {
+    color: var(--subject-ink);
     font-family: var(--latin);
-    font-size: 1.35rem;
-    line-height: 1.1;
+    font-size: clamp(1.6rem, 2.2vw, 2.1rem);
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1;
   }
 
   .metric-grid span {
     color: var(--ink-soft);
-    font-size: 0.68rem;
-    line-height: 1.2;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.3;
     white-space: normal;
   }
 
   .card-progress {
     display: grid;
-    gap: 4px;
+    gap: 6px;
   }
 
   .progress-label {
     display: flex;
     justify-content: space-between;
     color: var(--ink-soft);
-    font-size: 0.7rem;
+    font-size: 0.74rem;
   }
 
   .progress-label strong {
     color: var(--ink);
     font-family: var(--latin);
+    font-size: 0.84rem;
   }
 
   .progress-track {
-    height: 6px;
+    height: 8px;
     overflow: hidden;
-    border-radius: 999px;
-    background: #ece6da;
+    margin-top: 0;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--subject-accent) 20%, #fff);
   }
 
   .progress-track i {
@@ -302,30 +341,25 @@
     border-radius: inherit;
   }
 
-  .home-subject-card-chinese .progress-track i {
-    background: var(--chinese);
-  }
-
-  .home-subject-card-math .progress-track i {
-    background: var(--math);
-  }
-
+  .home-subject-card-chinese .progress-track i,
+  .home-subject-card-math .progress-track i,
   .home-subject-card-english .progress-track i {
-    background: var(--english);
+    background: var(--subject-accent);
   }
 
   .card-footer {
     display: flex;
-    min-height: 25px;
+    min-height: 34px;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
   }
 
   .encouragement {
-    color: var(--success);
-    font-size: 0.7rem;
-    line-height: 1.25;
+    color: var(--success-ink);
+    font-size: 0.72rem;
+    font-weight: 650;
+    line-height: 1.35;
     white-space: normal;
   }
 
@@ -333,18 +367,31 @@
     display: block;
   }
 
-  .card-footer a {
+  .subject-action {
     display: inline-flex;
-    min-height: 30px;
+    min-height: 38px;
     flex: none;
     align-items: center;
-    gap: 2px;
-    color: var(--ink);
-    font-size: 0.78rem;
-    font-weight: 700;
+    gap: 4px;
+    padding: 0 18px;
+    border: none;
+    border-radius: var(--radius-pill);
+    color: var(--subject-ink);
+    background: var(--subject-accent);
+    box-shadow: 0 5px 14px color-mix(in srgb, var(--subject-accent) 55%, transparent);
+    font-size: 0.8rem;
+    font-weight: 750;
+    transition:
+      filter 160ms ease,
+      transform 160ms ease;
   }
 
-  .card-footer svg {
+  .subject-action:hover {
+    filter: brightness(0.95);
+    transform: translateY(-1px);
+  }
+
+  .subject-action svg {
     width: 15px;
     fill: none;
     stroke: currentColor;
@@ -355,104 +402,112 @@
 
   @media (max-width: 1100px) {
     .home-subject-card {
-      display: grid;
-      grid-template-columns: minmax(130px, 0.7fr) minmax(0, 1.3fr);
-      grid-template-rows: auto auto minmax(0, 1fr);
-      align-content: center;
-      gap: 4px 16px;
+      gap: 5px;
+      padding: 10px 13px;
     }
 
-    .card-heading {
-      grid-column: 1;
+    .metric-grid div {
+      min-height: 50px;
+      padding: 6px 8px;
+    }
+
+    .metric-grid strong {
+      font-size: 1.45rem;
+    }
+
+    .metric-grid span {
+      font-size: 0.68rem;
     }
 
     h2 {
-      grid-column: 1;
-    }
-
-    .metric-grid {
-      grid-column: 2;
-      grid-row: 1 / span 2;
-      gap: 5px;
+      font-size: 1.12rem;
     }
 
     .card-progress {
-      grid-column: 1;
+      gap: 3px;
+    }
+
+    .progress-label {
+      font-size: 0.66rem;
     }
 
     .card-footer {
-      grid-column: 2;
-      grid-row: 3;
+      min-height: 28px;
+    }
+
+    .subject-action {
+      min-height: 28px;
+      padding: 0 10px;
+      font-size: 0.7rem;
     }
   }
 
   @media (max-width: 620px) {
     .home-subject-card {
-      grid-template-columns: minmax(105px, 0.65fr) minmax(0, 1.35fr);
-      gap: 3px 9px;
-      padding: 9px 11px;
+      gap: 4px;
+      padding: 8px 10px;
     }
 
     .subject-tag {
       min-height: 22px;
       padding: 0 7px;
-      font-size: 0.68rem;
-    }
-
-    .subject-status {
       font-size: 0.66rem;
     }
 
+    .subject-status {
+      min-height: 22px;
+      padding: 0 6px;
+      font-size: 0.62rem;
+    }
+
     .subject-icon {
-      display: none;
+      width: 30px;
+      height: 30px;
     }
 
     .subject-icon svg {
-      width: 16px;
+      width: 18px;
     }
 
     h2 {
       font-size: 0.98rem;
     }
 
+    .metric-grid {
+      gap: 5px;
+    }
+
     .metric-grid div {
-      padding: 5px 6px;
+      min-height: 43px;
+      padding: 4px 5px;
     }
 
     .metric-grid strong {
-      font-size: 1.08rem;
+      font-size: 1.15rem;
     }
 
     .metric-grid span {
-      font-size: 0.61rem;
+      font-size: 0.58rem;
     }
 
-    .card-progress {
-      margin-top: 2px;
+    .progress-track {
+      height: 4px;
     }
 
-    .progress-label {
-      font-size: 0.62rem;
-    }
-
-    .card-footer {
-      min-height: 18px;
-    }
-
-    .card-footer a {
-      min-height: 26px;
-      font-size: 0.7rem;
+    .subject-action {
+      min-height: 27px;
+      font-size: 0.66rem;
     }
 
     .encouragement {
-      font-size: 0.62rem;
+      font-size: 0.58rem;
     }
   }
 
   @media (max-height: 720px) and (max-width: 1100px) {
     .home-subject-card {
-      gap: 1px 8px;
-      padding: 4px 9px;
+      gap: 2px;
+      padding: 6px 9px;
     }
 
     .subject-tag {
@@ -474,7 +529,8 @@
     }
 
     .metric-grid div {
-      padding: 2px 4px;
+      min-height: 38px;
+      padding: 3px 4px;
     }
 
     .metric-grid strong {
@@ -494,11 +550,11 @@
     }
 
     .card-footer {
-      min-height: 14px;
+      min-height: 24px;
     }
 
-    .card-footer a {
-      min-height: 18px;
+    .subject-action {
+      min-height: 23px;
       font-size: 0.62rem;
     }
 

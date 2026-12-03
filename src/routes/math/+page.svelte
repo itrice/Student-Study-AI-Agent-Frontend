@@ -114,20 +114,20 @@
     align-items: baseline;
     gap: 9px;
     margin: 0;
-    font-size: clamp(2rem, 4vw, 3.2rem);
-    font-weight: 550;
-    letter-spacing: -0.045em;
-    line-height: 1.1;
+    font-family: var(--display);
+    font-size: clamp(1.9rem, 3.6vw, 2.9rem);
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
     white-space: nowrap;
   }
 
   .subject-name,
   .title-separator {
-    color: var(--math);
+    color: var(--math-ink);
   }
 
   .subject-name {
-    font-family: "LXGW WenKai", "霞鹜文楷", "Noto Sans SC", sans-serif;
     font-weight: 650;
   }
 
@@ -145,12 +145,12 @@
     gap: 4px;
     padding: 14px;
     border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--card);
+    border-radius: var(--radius-lg);
+    background: var(--math-pale);
   }
 
   .metric strong {
-    color: var(--math);
+    color: var(--math-ink);
     font-family: var(--latin);
     font-size: 2rem;
   }
@@ -170,9 +170,9 @@
     gap: 12px;
     padding: 24px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--card);
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-md);
   }
 
   .state-card {
