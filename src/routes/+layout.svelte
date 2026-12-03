@@ -42,7 +42,7 @@
 </script>
 
 <svelte:head>
-  <meta name="theme-color" content="#FFFBF0" />
+  <meta name="theme-color" content="#FFFBF5" />
 </svelte:head>
 
 <div
