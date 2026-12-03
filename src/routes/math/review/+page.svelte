@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { goto } from "$app/navigation";
   import { api } from "../../../lib/api";
 
   interface Attachment {
@@ -238,6 +239,18 @@
     );
   }
 
+  async function leaveReview() {
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Continue navigation even if the browser has already left fullscreen.
+      }
+    }
+    applyFullscreenLayout(false);
+    await goto("/math");
+  }
+
   onMount(() => {
     const updateFullscreen = () => {
       applyFullscreenLayout(Boolean(document.fullscreenElement));
@@ -258,6 +271,9 @@
       document.removeEventListener("fullscreenchange", updateFullscreen);
       window.removeEventListener("keydown", exitOnEscape);
       document.documentElement.classList.remove("math-review-fullscreen");
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
     };
   });
 </script>
@@ -272,7 +288,7 @@
   aria-labelledby="review-title"
 >
   <header class="review-heading">
-    <a class="back-link" href="/math">返回</a>
+    <button class="back-link" type="button" onclick={leaveReview}>返回</button>
     <h1 id="review-title">数学 · 今日复习</h1>
     <button class="secondary-button compact" type="button" onclick={toggleFullscreen}>
       {fullscreen ? "退出全屏" : "全屏"}
@@ -500,7 +516,9 @@
     padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: 8px;
+    color: var(--ink);
     background: var(--card);
+    cursor: pointer;
   }
 
   .compact {
