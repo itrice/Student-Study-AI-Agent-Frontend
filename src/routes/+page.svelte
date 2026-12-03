@@ -275,17 +275,17 @@
   </header>
 
   <section class="daily-quote" aria-labelledby="daily-quote-title">
-    <span class="quote-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24">
-        <path d="M3.5 5.5c2.8-1.7 5.6-1.7 8.5 0v14c-2.9-1.7-5.7-1.7-8.5 0v-14Z" />
-        <path d="M12 5.5c2.9-1.7 5.7-1.7 8.5 0v14c-2.8-1.7-5.6-1.7-8.5 0v-14Z" />
-        <path d="M6.5 9.5c1.4-.5 2.7-.4 4 .2M6.5 13c1.4-.5 2.7-.4 4 .2M13.5 9.7c1.3-.6 2.6-.7 4-.2M13.5 13.2c1.3-.6 2.6-.7 4-.2" />
-      </svg>
-    </span>
-    <div class="quote-copy">
+    <div class="quote-heading">
+      <span class="quote-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M3.5 5.5c2.8-1.7 5.6-1.7 8.5 0v14c-2.9-1.7-5.7-1.7-8.5 0v-14Z" />
+          <path d="M12 5.5c2.9-1.7 5.7-1.7 8.5 0v14c-2.8-1.7-5.6-1.7-8.5 0v-14Z" />
+          <path d="M6.5 9.5c1.4-.5 2.7-.4 4 .2M6.5 13c1.4-.5 2.7-.4 4 .2M13.5 9.7c1.3-.6 2.6-.7 4-.2M13.5 13.2c1.3-.6 2.6-.7 4-.2" />
+        </svg>
+      </span>
       <p class="eyebrow" id="daily-quote-title">每日一句</p>
-      <blockquote>{home?.quote || "正在读取今天的一句话…"}</blockquote>
     </div>
+    <blockquote>{home?.quote || "正在读取今天的一句话…"}</blockquote>
   </section>
 
   {#if loadError}
@@ -324,9 +324,8 @@
     display: grid;
     height: 100%;
     min-height: 0;
-    grid-template-rows: auto auto auto;
-    align-content: start;
-    gap: 14px;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 16px;
     overflow: hidden;
   }
 
@@ -338,15 +337,16 @@
 
   .home-status div {
     display: inline-flex;
-    min-height: 34px;
+    min-height: 38px;
     align-items: center;
     gap: 8px;
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    padding: 0 14px;
+    border: 1px solid rgba(215, 201, 176, 0.62);
+    border-radius: 10px;
     color: var(--ink-soft);
-    background: rgba(255, 253, 247, 0.74);
-    font-size: 0.78rem;
+    background: rgba(255, 253, 247, 0.88);
+    box-shadow: 0 4px 14px rgba(61, 57, 45, 0.025);
+    font-size: 0.8rem;
   }
 
   .metric-icon {
@@ -369,53 +369,61 @@
 
   .home-status strong {
     color: var(--ink);
-    font-size: 0.92rem;
+    font-size: 1rem;
   }
 
   .daily-quote {
-    display: grid;
-    min-height: 96px;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-    gap: 12px;
-    padding: 16px 20px;
-    border-left: 3px solid var(--chinese);
-    border-radius: 0 10px 10px 0;
-    background: rgba(238, 242, 247, 0.58);
+    display: flex;
+    min-height: 104px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 7px;
+    padding: 18px 22px;
+    border: 1px solid rgba(215, 201, 176, 0.58);
+    border-left: 4px solid var(--chinese);
+    border-radius: 12px;
+    background:
+      linear-gradient(90deg, rgba(238, 242, 247, 0.78), rgba(247, 245, 238, 0.72)),
+      var(--card);
+    box-shadow: 0 7px 22px rgba(61, 57, 45, 0.035);
+  }
+
+  .quote-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .quote-icon {
     display: grid;
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     place-items: center;
-    margin-top: 2px;
     color: var(--chinese);
   }
 
-  .quote-copy {
-    min-width: 0;
-  }
-
   .daily-quote .eyebrow {
-    margin-bottom: 5px;
+    margin: 0;
+    color: #647d98;
+    letter-spacing: 0.08em;
   }
 
   .daily-quote blockquote {
     margin: 0;
     color: var(--ink);
-    font-size: clamp(1.05rem, 2vw, 1.38rem);
-    line-height: 1.5;
+    font-size: clamp(1.18rem, 1.9vw, 1.52rem);
+    font-weight: 550;
+    letter-spacing: -0.015em;
+    line-height: 1.55;
     white-space: pre-line;
   }
 
   .home-subjects {
-    --card-height: 320px;
     display: grid;
     min-height: 0;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-rows: var(--card-height);
-    gap: 14px;
+    grid-auto-rows: minmax(0, 1fr);
+    gap: 16px;
   }
 
   .home-load-state {
@@ -423,10 +431,15 @@
     min-height: 0;
     place-items: center;
     align-content: center;
-    gap: 14px;
-    border: 1px dashed var(--line-strong);
-    border-radius: 10px;
+    gap: 16px;
+    padding: 24px;
+    border: 1px solid rgba(215, 201, 176, 0.72);
+    border-radius: 14px;
     color: var(--ink-soft);
+    background:
+      linear-gradient(180deg, rgba(255, 253, 247, 0.98), rgba(252, 248, 239, 0.9)),
+      var(--card);
+    box-shadow: 0 12px 32px rgba(61, 57, 45, 0.05);
     text-align: center;
   }
 
@@ -447,7 +460,7 @@
   :global(.site-shell.is-home main) {
     min-height: 0;
     flex: 1;
-    padding: 12px 0;
+    padding: 14px 0;
   }
 
   :global(.site-shell.is-home .site-footer) {
@@ -456,20 +469,15 @@
 
   @media (max-width: 1100px) {
     .home-subjects {
-      --card-height: 160px;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: repeat(3, var(--card-height));
+      grid-template-rows: repeat(3, minmax(0, 1fr));
       gap: 8px;
     }
   }
 
   @media (max-width: 620px) {
-    .home-subjects {
-      --card-height: 170px;
-    }
-
     .home-page {
-      gap: 9px;
+      gap: 10px;
     }
 
     .home-status {
@@ -483,13 +491,14 @@
     }
 
     .daily-quote {
-      min-height: 82px;
-      padding: 10px 12px;
+      min-height: 84px;
+      gap: 5px;
+      padding: 11px 13px;
     }
 
     .daily-quote blockquote {
-      font-size: 0.94rem;
-      line-height: 1.4;
+      font-size: 1.02rem;
+      line-height: 1.45;
     }
 
     :global(.site-shell.is-home .mobile-nav) {
@@ -497,23 +506,19 @@
     }
 
     :global(.site-shell.is-home main) {
-      padding: 8px 0 10px;
+      padding: 9px 0 10px;
     }
   }
 
   @media (max-height: 720px) {
-    .home-subjects {
-      --card-height: 108px;
-    }
-
     .home-page {
       gap: 8px;
     }
 
     .daily-quote {
-      min-height: 64px;
-      padding-top: 8px;
-      padding-bottom: 8px;
+      min-height: 68px;
+      gap: 3px;
+      padding: 7px 12px;
     }
 
     .daily-quote .eyebrow {
@@ -521,8 +526,8 @@
     }
 
     .daily-quote blockquote {
-      font-size: 0.9rem;
-      line-height: 1.3;
+      font-size: 0.96rem;
+      line-height: 1.35;
     }
 
     :global(.site-shell.is-home .topbar) {
