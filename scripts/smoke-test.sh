@@ -5,17 +5,31 @@ base_url="${SMOKE_TEST_URL:-http://student-study-ai-agent-frontend.home.arpa}"
 curl_resolve=()
 
 if [[ -n "${SMOKE_TEST_INGRESS_IP:-}" ]]; then
-  host="${base_url#*://}"
-  host="${host%%/*}"
   case "${base_url}" in
-    http://*) port=80 ;;
-    https://*) port=443 ;;
+    http://*)
+      default_port=80
+      authority="${base_url#http://}"
+      ;;
+    https://*)
+      default_port=443
+      authority="${base_url#https://}"
+      ;;
     *)
       echo "Unsupported smoke test URL: ${base_url}" >&2
       exit 1
       ;;
   esac
-  curl_resolve=(--resolve "${host}:${port}:${SMOKE_TEST_INGRESS_IP}")
+  authority="${authority%%/*}"
+  if [[ "${authority}" == *:* ]]; then
+    host="${authority%:*}"
+    port="${authority##*:}"
+  else
+    host="${authority}"
+    port="${default_port}"
+  fi
+  if [[ ! "${host}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    curl_resolve=(--resolve "${host}:${port}:${SMOKE_TEST_INGRESS_IP}")
+  fi
 fi
 
 check_url() {
