@@ -27,7 +27,7 @@
       "production": {
         "namespace": "student-study-ai-agent-frontend",
         "manifestsPath": "deploy/k8s/overlays/production",
-        "smokeTestUrl": "http://student-study-ai-agent-frontend.home.arpa",
+        "smokeTestUrl": "http://192.168.1.66:8080",
         "legacyAppUrl": "http://student-study-ai-agent.home.arpa"
       }
     },

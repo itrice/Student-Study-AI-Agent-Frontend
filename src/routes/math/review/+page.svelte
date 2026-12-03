@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { goto } from "$app/navigation";
   import { api } from "../../../lib/api";
 
   interface Attachment {
@@ -238,6 +239,18 @@
     );
   }
 
+  async function leaveReview() {
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Continue navigation even if the browser has already left fullscreen.
+      }
+    }
+    applyFullscreenLayout(false);
+    await goto("/math");
+  }
+
   onMount(() => {
     const updateFullscreen = () => {
       applyFullscreenLayout(Boolean(document.fullscreenElement));
@@ -258,6 +271,9 @@
       document.removeEventListener("fullscreenchange", updateFullscreen);
       window.removeEventListener("keydown", exitOnEscape);
       document.documentElement.classList.remove("math-review-fullscreen");
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
     };
   });
 </script>
@@ -272,7 +288,7 @@
   aria-labelledby="review-title"
 >
   <header class="review-heading">
-    <a class="back-link" href="/math">返回</a>
+    <button class="back-link" type="button" onclick={leaveReview}>返回</button>
     <h1 id="review-title">数学 · 今日复习</h1>
     <button class="secondary-button compact" type="button" onclick={toggleFullscreen}>
       {fullscreen ? "退出全屏" : "全屏"}
@@ -304,10 +320,14 @@
       </div>
 
       <article class="question-panel">
-        <div class="question-meta">
-          <span>{question.knowledgePoint || "未分类"}</span>
-        </div>
-        <h2>{question.question || "图片题"}</h2>
+        <h2 class="question-title">
+          <span class="question-category">
+            [{question.knowledgePoint || "未分类"}]
+          </span>
+          <span class="question-title-text">
+            {question.question || "图片题"}
+          </span>
+        </h2>
         {#if question.attachments?.length}
           <div class="attachment-list">
             {#each question.attachments as attachment}
@@ -500,7 +520,9 @@
     padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: 8px;
+    color: var(--ink);
     background: var(--card);
+    cursor: pointer;
   }
 
   .compact {
@@ -552,18 +574,24 @@
     padding: 20px;
   }
 
-  .question-meta {
-    display: flex;
-    gap: 6px;
-    color: var(--math);
-    font-size: 0.78rem;
-  }
-
   .question-panel h2 {
-    margin: 8px 0 16px;
+    margin: 0 0 16px;
     font-size: clamp(1.2rem, 2.1vw, 1.65rem);
     font-weight: 600;
     line-height: 1.7;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .question-category {
+    margin-right: 0.32em;
+    color: #567797;
+    font-size: 0.72em;
+    font-weight: 800;
+    white-space: normal;
+  }
+
+  .question-title-text {
     white-space: pre-line;
   }
 
@@ -719,6 +747,10 @@
 
     .question-panel {
       padding: 14px;
+    }
+
+    .question-category {
+      font-size: 0.66em;
     }
 
     .study-tools {

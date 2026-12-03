@@ -7,7 +7,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: student-study-ai-agent-frontend.home.arpa
+    - host: student-study-ai-agent-frontend-dev.home.arpa
       http:
         paths:
           - path: /
