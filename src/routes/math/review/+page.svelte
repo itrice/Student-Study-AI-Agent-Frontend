@@ -224,20 +224,41 @@
       } else {
         await document.documentElement.requestFullscreen();
       }
-      fullscreen = Boolean(document.fullscreenElement);
+      applyFullscreenLayout(Boolean(document.fullscreenElement));
     } catch {
-      fullscreen = false;
+      applyFullscreenLayout(false);
     }
+  }
+
+  function applyFullscreenLayout(active: boolean) {
+    fullscreen = active;
+    document.documentElement.classList.toggle(
+      "math-review-fullscreen",
+      active
+    );
   }
 
   onMount(() => {
     const updateFullscreen = () => {
-      fullscreen = Boolean(document.fullscreenElement);
+      applyFullscreenLayout(Boolean(document.fullscreenElement));
+    };
+    const exitOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !fullscreen) return;
+      event.preventDefault();
+      if (document.fullscreenElement) {
+        void document.exitFullscreen();
+      } else {
+        applyFullscreenLayout(false);
+      }
     };
     document.addEventListener("fullscreenchange", updateFullscreen);
+    window.addEventListener("keydown", exitOnEscape);
     void loadQueue();
-    return () =>
+    return () => {
       document.removeEventListener("fullscreenchange", updateFullscreen);
+      window.removeEventListener("keydown", exitOnEscape);
+      document.documentElement.classList.remove("math-review-fullscreen");
+    };
   });
 </script>
 
@@ -245,7 +266,11 @@
   <title>数学复习 · 学习中心</title>
 </svelte:head>
 
-<section class="review-page" aria-labelledby="review-title">
+<section
+  class="review-page"
+  class:is-fullscreen={fullscreen}
+  aria-labelledby="review-title"
+>
   <header class="review-heading">
     <a class="back-link" href="/math">返回</a>
     <h1 id="review-title">数学 · 今日复习</h1>
@@ -417,6 +442,40 @@
     gap: 12px;
     overflow: hidden;
     margin: 0 auto;
+  }
+
+  .review-page.is-fullscreen {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    min-height: 0;
+    gap: 12px;
+    margin: 0;
+    padding: 14px;
+    background: var(--paper);
+  }
+
+  .review-page.is-fullscreen .review-shell,
+  .review-page.is-fullscreen .review-state {
+    border-radius: 10px;
+  }
+
+  :global(html.math-review-fullscreen .site-shell) {
+    width: 100%;
+    max-width: none;
+    min-height: 100dvh;
+  }
+
+  :global(html.math-review-fullscreen .site-shell.is-math main) {
+    height: 100dvh;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  :global(html.math-review-fullscreen .topbar),
+  :global(html.math-review-fullscreen .mobile-nav),
+  :global(html.math-review-fullscreen .site-footer) {
+    display: none !important;
   }
 
   .review-heading {
@@ -647,6 +706,11 @@
     .review-page {
       height: calc(100dvh - 174px);
       min-height: 0;
+    }
+
+    .review-page.is-fullscreen {
+      height: 100dvh;
+      padding: 10px;
     }
 
     .review-heading h1 {
