@@ -148,13 +148,13 @@
     border-radius: var(--radius-lg);
     background:
       radial-gradient(
-        130% 70% at 100% 0%,
-        var(--subject-pale) 0%,
-        rgba(255, 255, 255, 0) 62%
+        120% 78% at 100% 0%,
+        color-mix(in srgb, var(--subject-accent) 26%, #fff) 0%,
+        rgba(255, 255, 255, 0) 66%
       ),
       var(--card);
     box-shadow:
-      0 10px 28px rgba(31, 41, 36, 0.06),
+      0 12px 30px color-mix(in srgb, var(--subject-accent) 16%, rgba(31, 41, 36, 0.06)),
       0 2px 6px rgba(31, 41, 36, 0.04);
   }
 
@@ -237,11 +237,14 @@
 
   .subject-icon {
     display: grid;
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     place-items: center;
     margin-left: auto;
     border-radius: var(--radius-pill);
+    box-shadow:
+      inset 0 0 0 2px rgba(255, 255, 255, 0.85),
+      0 4px 10px rgba(31, 41, 36, 0.06);
   }
 
   .home-subject-card-chinese .subject-icon,
@@ -329,7 +332,7 @@
     overflow: hidden;
     margin-top: 0;
     border-radius: var(--radius-pill);
-    background: var(--paper-deep);
+    background: color-mix(in srgb, var(--subject-accent) 20%, #fff);
   }
 
   .progress-track i {
@@ -375,7 +378,7 @@
     border-radius: var(--radius-pill);
     color: var(--subject-ink);
     background: var(--subject-accent);
-    box-shadow: 0 4px 12px rgba(31, 41, 36, 0.08);
+    box-shadow: 0 5px 14px color-mix(in srgb, var(--subject-accent) 55%, transparent);
     font-size: 0.8rem;
     font-weight: 750;
     transition:
