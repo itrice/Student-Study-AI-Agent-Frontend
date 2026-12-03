@@ -39,6 +39,12 @@
 </script>
 
 <article class={`home-subject-card home-subject-card-${kind}`}>
+  <span class="card-sparkles" aria-hidden="true">
+    <span class="sparkle s1"></span>
+    <span class="sparkle s2"></span>
+    <span class="sparkle s3"></span>
+  </span>
+
   <div class="card-heading">
     <span class={`subject-tag subject-tag-${kind}`}>{label}</span>
     <span class:done={status === "done"} class="subject-status">
@@ -136,6 +142,7 @@
     --subject-accent: var(--english);
     --subject-pale: var(--english-pale);
     --subject-ink: var(--english-ink);
+    position: relative;
     display: flex;
     height: 100%;
     min-width: 0;
@@ -180,6 +187,59 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .card-sparkles {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  .sparkle {
+    position: absolute;
+    background: var(--subject-ink);
+    clip-path: polygon(
+      50% 0%,
+      61% 35%,
+      98% 35%,
+      68% 57%,
+      79% 91%,
+      50% 70%,
+      21% 91%,
+      32% 57%,
+      2% 35%,
+      39% 35%
+    );
+  }
+
+  .s1 {
+    top: 6px;
+    right: 58px;
+    width: 9px;
+    height: 9px;
+    opacity: 0.32;
+  }
+
+  .s2 {
+    top: 20px;
+    right: 82px;
+    width: 6px;
+    height: 6px;
+    opacity: 0.22;
+  }
+
+  .s3 {
+    top: 10px;
+    right: 104px;
+    width: 5px;
+    height: 5px;
+    opacity: 0.16;
+  }
+
+  .home-subject-card > :not(.card-sparkles) {
+    position: relative;
+    z-index: 1;
   }
 
   .subject-tag {
@@ -236,6 +296,7 @@
   }
 
   .subject-icon {
+    position: relative;
     display: grid;
     width: 42px;
     height: 42px;
@@ -245,6 +306,29 @@
     box-shadow:
       inset 0 0 0 2px rgba(255, 255, 255, 0.85),
       0 4px 10px rgba(31, 41, 36, 0.06);
+  }
+
+  /* 学科图标角上的小星星贴纸 */
+  .subject-icon::after {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    width: 15px;
+    height: 15px;
+    background: var(--subject-ink);
+    clip-path: polygon(
+      50% 0%,
+      61% 35%,
+      98% 35%,
+      68% 57%,
+      79% 91%,
+      50% 70%,
+      21% 91%,
+      32% 57%,
+      2% 35%,
+      39% 35%
+    );
+    content: "";
   }
 
   .home-subject-card-chinese .subject-icon,
@@ -401,6 +485,10 @@
   }
 
   @media (max-width: 1100px) {
+    .card-sparkles {
+      display: none;
+    }
+
     .home-subject-card {
       gap: 5px;
       padding: 10px 13px;

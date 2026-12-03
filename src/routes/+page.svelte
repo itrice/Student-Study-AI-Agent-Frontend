@@ -275,6 +275,11 @@
   </header>
 
   <section class="daily-quote" aria-labelledby="daily-quote-title">
+    <span class="quote-stars" aria-hidden="true">
+      <span class="star star-a"></span>
+      <span class="star star-b"></span>
+      <span class="star star-c"></span>
+    </span>
     <div class="quote-heading">
       <span class="quote-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24">
@@ -394,6 +399,55 @@
     border-radius: 50%;
     content: "";
     pointer-events: none;
+  }
+
+  .quote-stars {
+    position: absolute;
+    top: 18px;
+    right: 96px;
+    display: block;
+    pointer-events: none;
+  }
+
+  .star {
+    position: absolute;
+    background: #8fd0ff;
+    clip-path: polygon(
+      50% 0%,
+      61% 35%,
+      98% 35%,
+      68% 57%,
+      79% 91%,
+      50% 70%,
+      21% 91%,
+      32% 57%,
+      2% 35%,
+      39% 35%
+    );
+  }
+
+  .star-a {
+    top: 0;
+    right: 0;
+    width: 16px;
+    height: 16px;
+    opacity: 0.55;
+  }
+
+  .star-b {
+    top: 20px;
+    right: 18px;
+    width: 9px;
+    height: 9px;
+    opacity: 0.4;
+  }
+
+  .star-c {
+    top: 34px;
+    right: -12px;
+    width: 6px;
+    height: 6px;
+    opacity: 0.3;
   }
 
   .quote-heading {
