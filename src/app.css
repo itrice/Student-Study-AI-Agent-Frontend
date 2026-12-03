@@ -745,6 +745,10 @@ main {
   display: none;
 }
 
+.site-shell.is-parent .mobile-nav {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .site-shell {
     width: min(100% - 32px, 760px);
@@ -829,6 +833,10 @@ main {
 
   .site-shell.is-math main {
     padding: 14px 0 84px;
+  }
+
+  .site-shell.is-parent main {
+    padding-bottom: 56px;
   }
 
   .home-intro {

@@ -51,6 +51,7 @@
   class:is-english={pathname === "/english"}
   class:is-math={pathname.startsWith("/math")}
   class:is-home={pathname === "/"}
+  class:is-parent={pathname === "/parent"}
 >
   <header class="topbar">
     <a class="brand" href="/" aria-label="小步学习首页">
@@ -76,15 +77,26 @@
       {/each}
     </nav>
 
-    <a class="parent-link" href="/parent" aria-label="进入家长入口">
+    <a
+      class="parent-link"
+      href={pathname === "/parent" ? "/" : "/parent"}
+      aria-label={pathname === "/parent" ? "返回学生端" : "进入家长入口"}
+    >
       <svg class="parent-icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="m4 10 8-6 8 6v9H4v-9Z" />
-        <path d="M9 19v-5h6v5" />
+        {#if pathname === "/parent"}
+          <path d="m9 5-6 6 6 6" />
+          <path d="M3 11h13a5 5 0 0 1 5 5v3" />
+        {:else}
+          <path d="m4 10 8-6 8 6v9H4v-9Z" />
+          <path d="M9 19v-5h6v5" />
+        {/if}
       </svg>
-      家长入口
-      <svg class="forward-icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="m7.5 4.5 5 5.5-5 5.5" />
-      </svg>
+      {pathname === "/parent" ? "返回学生端" : "家长入口"}
+      {#if pathname !== "/parent"}
+        <svg class="forward-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="m7.5 4.5 5 5.5-5 5.5" />
+        </svg>
+      {/if}
     </a>
   </header>
 

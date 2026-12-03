@@ -79,6 +79,7 @@ dev 和 production 镜像分别通过对应后端 Service 的端口 80 代理 AP
 ```powershell
 pnpm dev
 pnpm check
+pnpm test
 pnpm build
 pnpm check:pwa
 ```
@@ -91,7 +92,7 @@ pnpm check:pwa
 - `/practice`：练习占位页
 - `/mistakes`：错题占位页
 - `/profile`：我的占位页
-- `/parent`：家长入口占位页
+- `/parent`：家长英语设置，管理真实词书、表格导入和听写计划
 - `/chinese`：语文字词训练营
 
 ## 分支
