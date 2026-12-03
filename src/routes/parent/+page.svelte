@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { api } from "../../lib/api";
   import {
+    canManageWordbook,
     importStatusLabel,
     importSummary,
     parseTrainingDuration,
@@ -11,7 +12,8 @@
     type Semester,
     type VocabularyBook,
     type VocabularyBooksResponse,
-    type VocabularySettings
+    type VocabularySettings,
+    type VocabularyWordbookDeleted
   } from "../../lib/english-settings";
 
   const SEMESTERS: Array<{ value: Semester; label: string }> = [
@@ -34,12 +36,21 @@
   let wordbookDialog = $state<HTMLDialogElement>();
   let wordbookNameInput = $state<HTMLInputElement>();
   let createButton = $state<HTMLButtonElement>();
+  let deleteDialog = $state<HTMLDialogElement>();
+  let deleteHeading = $state<HTMLHeadingElement>();
+  let dialogFocusTarget = $state<HTMLElement>();
+  let deleteFocusTarget = $state<HTMLElement>();
   let fileInput = $state<HTMLInputElement>();
+  let wordbookDialogMode = $state<"create" | "edit">("create");
+  let editingWordbookId = $state<number | null>(null);
   let createName = $state("");
   let createGrade = $state<string | number>("");
   let createSemester = $state("");
-  let creating = $state(false);
+  let savingBook = $state(false);
   let createError = $state("");
+  let deleteTarget = $state<VocabularyBook | null>(null);
+  let deletingBook = $state(false);
+  let deleteError = $state("");
 
   let importText = $state("");
   let importFileName = $state("");
@@ -82,6 +93,9 @@
   let savedDays = $derived(plan?.durationDays ?? null);
   let planNeedsConfiguration = $derived(
     Boolean(plan) && !planLoading && !planError && !savedDays
+  );
+  let selectedBookCanManage = $derived(
+    Boolean(selectedBook && canManageWordbook(selectedBook))
   );
 
   function choosePlanBook(
@@ -171,10 +185,29 @@
     importResultPage = 1;
   }
 
-  function openWordbookDialog(): void {
+  function openCreateWordbookDialog(): void {
+    wordbookDialogMode = "create";
+    editingWordbookId = null;
+    dialogFocusTarget = createButton;
     createName = "";
     createGrade = "";
     createSemester = "";
+    createError = "";
+    if (!wordbookDialog?.open) wordbookDialog?.showModal();
+    void tick().then(() => wordbookNameInput?.focus());
+  }
+
+  function openEditWordbookDialog(
+    book: VocabularyBook,
+    trigger?: HTMLElement
+  ): void {
+    if (!canManageWordbook(book)) return;
+    wordbookDialogMode = "edit";
+    editingWordbookId = book.id;
+    dialogFocusTarget = trigger;
+    createName = book.name;
+    createGrade = book.grade ?? "";
+    createSemester = book.semester ?? "";
     createError = "";
     if (!wordbookDialog?.open) wordbookDialog?.showModal();
     void tick().then(() => wordbookNameInput?.focus());
@@ -185,7 +218,11 @@
   }
 
   function handleWordbookDialogClose(): void {
-    createButton?.focus({ preventScroll: true });
+    if (dialogFocusTarget?.isConnected) {
+      dialogFocusTarget.focus({ preventScroll: true });
+    } else {
+      createButton?.focus({ preventScroll: true });
+    }
   }
 
   function handleWordbookDialogCancel(event: Event): void {
@@ -193,7 +230,7 @@
     closeWordbookDialog();
   }
 
-  async function createWordbook(event: SubmitEvent): Promise<void> {
+  async function submitWordbook(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const name = createName.trim();
     if (!name) {
@@ -211,13 +248,21 @@
       }
     }
 
-    creating = true;
+    const isEditing =
+      wordbookDialogMode === "edit" && editingWordbookId !== null;
+    const targetId = isEditing ? editingWordbookId : null;
+    if (isEditing && !targetId) {
+      createError = "没有找到要修改的词书。";
+      return;
+    }
+
+    savingBook = true;
     createError = "";
     try {
-      const created = await api<{ id: number; name: string }>(
-        "/vocab/textbooks",
+      const saved = await api<{ id: number; name: string }>(
+        isEditing ? `/vocab/textbooks/${targetId}` : "/vocab/textbooks",
         {
-          method: "POST",
+          method: isEditing ? "PATCH" : "POST",
           body: JSON.stringify({
             name,
             grade,
@@ -226,16 +271,21 @@
         }
       );
       try {
-        await loadBooks(created.id, planBookId);
-        selectedBookId = created.id;
+        await loadBooks(saved.id, planBookId);
+        selectedBookId = saved.id;
+        if (isEditing && planBookId === saved.id) {
+          await loadPlan(saved.id);
+        }
         importFeedback = {
           kind: "success",
-          text: `已创建《${created.name}》，可继续导入词表。`
+          text: isEditing
+            ? `已保存《${saved.name}》的修改。`
+            : `已创建《${saved.name}》，可继续导入词表。`
         };
       } catch (error) {
         importFeedback = {
           kind: "error",
-          text: `《${created.name}》已创建，但列表刷新失败：${
+          text: `《${saved.name}》已保存，但列表刷新失败：${
             error instanceof Error ? error.message : "请刷新页面重试。"
           }`
         };
@@ -243,9 +293,85 @@
       closeWordbookDialog();
     } catch (error) {
       createError =
-        error instanceof Error ? error.message : "词书创建失败，请重试。";
+        error instanceof Error
+          ? error.message
+          : isEditing
+            ? "词书修改失败，请重试。"
+            : "词书创建失败，请重试。";
     } finally {
-      creating = false;
+      savingBook = false;
+    }
+  }
+
+  function openDeleteDialog(
+    book: VocabularyBook,
+    trigger?: HTMLElement
+  ): void {
+    if (!canManageWordbook(book)) return;
+    deleteTarget = book;
+    deleteFocusTarget = trigger;
+    deleteError = "";
+    if (!deleteDialog?.open) deleteDialog?.showModal();
+    void tick().then(() => deleteHeading?.focus());
+  }
+
+  function closeDeleteDialog(): void {
+    if (deleteDialog?.open) deleteDialog.close();
+  }
+
+  function handleDeleteDialogClose(): void {
+    if (deleteFocusTarget?.isConnected) {
+      deleteFocusTarget.focus({ preventScroll: true });
+    } else {
+      createButton?.focus({ preventScroll: true });
+    }
+  }
+
+  function handleDeleteDialogCancel(event: Event): void {
+    event.preventDefault();
+    if (!deletingBook) closeDeleteDialog();
+  }
+
+  async function deleteWordbook(): Promise<void> {
+    const target = deleteTarget;
+    if (!target || !canManageWordbook(target)) return;
+    deletingBook = true;
+    deleteError = "";
+    try {
+      await api<VocabularyWordbookDeleted>(
+        `/vocab/textbooks/${target.id}`,
+        {
+          method: "DELETE",
+          headers: { "X-Confirm-Delete": "DELETE_VOCAB_WORDBOOK" }
+        }
+      );
+    } catch (error) {
+      deleteError =
+        error instanceof Error ? error.message : "词书删除失败，请重试。";
+      deletingBook = false;
+      return;
+    }
+
+    try {
+      await loadBooks(null, planBookId === target.id ? null : planBookId);
+      await loadPlan(planBookId);
+      importResult = null;
+      importResultPage = 1;
+      importFeedback = {
+        kind: "success",
+        text: `已删除《${target.name}》。`
+      };
+      closeDeleteDialog();
+    } catch (error) {
+      importFeedback = {
+        kind: "error",
+        text: `《${target.name}》已删除，但列表刷新失败：${
+          error instanceof Error ? error.message : "请刷新页面重试。"
+        }`
+      };
+      closeDeleteDialog();
+    } finally {
+      deletingBook = false;
     }
   }
 
@@ -504,7 +630,7 @@
             class="secondary-button compact-button"
             type="button"
             bind:this={createButton}
-            onclick={openWordbookDialog}
+            onclick={openCreateWordbookDialog}
           >
             新建
           </button>
@@ -516,7 +642,7 @@
             <button
               class="text-action"
               type="button"
-              onclick={openWordbookDialog}
+              onclick={openCreateWordbookDialog}
             >
               新建第一本词书
             </button>
@@ -569,6 +695,34 @@
           </div>
         {/if}
 
+        {#if selectedBook && selectedBookCanManage}
+          <div class="book-manage-actions" aria-label={`${selectedBook.name}管理操作`}>
+            <span>{selectedBook.name}</span>
+            <button
+              class="secondary-button compact-button"
+              type="button"
+              onclick={(event) =>
+                openEditWordbookDialog(
+                  selectedBook,
+                  event.currentTarget as HTMLButtonElement
+                )}
+            >
+              修改
+            </button>
+            <button
+              class="danger-button compact-button"
+              type="button"
+              onclick={(event) =>
+                openDeleteDialog(
+                  selectedBook,
+                  event.currentTarget as HTMLButtonElement
+                )}
+            >
+              删除
+            </button>
+          </div>
+        {/if}
+
         {#if currentTextbookId}
           <p class="book-note">
             学生端当前使用：
@@ -602,7 +756,7 @@
               <button
                 class="primary-button compact-button"
                 type="button"
-                onclick={openWordbookDialog}
+                onclick={openCreateWordbookDialog}
               >
                 新建词书
               </button>
@@ -744,7 +898,7 @@
               <button
                 class="primary-button compact-button"
                 type="button"
-                onclick={openWordbookDialog}
+                onclick={openCreateWordbookDialog}
               >
                 新建词书
               </button>
@@ -855,16 +1009,24 @@
   onclose={handleWordbookDialogClose}
   oncancel={handleWordbookDialogCancel}
 >
-  <form onsubmit={createWordbook}>
+  <form onsubmit={submitWordbook}>
     <header class="dialog-heading">
       <div>
-        <span class="panel-kicker">新建词书</span>
-        <h2 id="wordbook-dialog-title">添加英语词书</h2>
+        <span class="panel-kicker">
+          {wordbookDialogMode === "edit" ? "修改词书" : "新建词书"}
+        </span>
+        <h2 id="wordbook-dialog-title">
+          {wordbookDialogMode === "edit"
+            ? "修改英语词书"
+            : "添加英语词书"}
+        </h2>
       </div>
       <button
         class="close-button"
         type="button"
-        aria-label="关闭新建词书"
+        aria-label={wordbookDialogMode === "edit"
+          ? "关闭修改词书"
+          : "关闭新建词书"}
         onclick={closeWordbookDialog}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -916,11 +1078,67 @@
       >
         取消
       </button>
-      <button class="primary-button" type="submit" disabled={creating}>
-        {creating ? "创建中…" : "创建词书"}
+      <button class="primary-button" type="submit" disabled={savingBook}>
+        {savingBook
+          ? wordbookDialogMode === "edit"
+            ? "保存中…"
+            : "创建中…"
+          : wordbookDialogMode === "edit"
+            ? "保存修改"
+            : "创建词书"}
       </button>
     </footer>
   </form>
+</dialog>
+
+<dialog
+  class="delete-dialog"
+  bind:this={deleteDialog}
+  aria-labelledby="delete-wordbook-title"
+  onclose={handleDeleteDialogClose}
+  oncancel={handleDeleteDialogCancel}
+>
+  {#if deleteTarget}
+    <div class="dialog-heading">
+      <div>
+        <span class="panel-kicker">删除词书</span>
+        <h2 id="delete-wordbook-title" tabindex="-1" bind:this={deleteHeading}>
+          删除《{deleteTarget.name}》？
+        </h2>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <p class="delete-warning">
+        这本词书及仅属于它的学习记录会被删除；共享单词仍保留在其他词书中。
+      </p>
+      {#if deleteTarget.id === planBookId || deleteTarget.id === currentTextbookId}
+        <p class="delete-warning">
+          它正在用于听写或学生端学习，删除后会自动切换到其他可用词书。
+        </p>
+      {/if}
+      {#if deleteError}
+        <p class="feedback is-error" role="alert">{deleteError}</p>
+      {/if}
+    </div>
+    <footer class="dialog-actions">
+      <button
+        class="secondary-button"
+        type="button"
+        disabled={deletingBook}
+        onclick={closeDeleteDialog}
+      >
+        取消
+      </button>
+      <button
+        class="danger-button"
+        type="button"
+        disabled={deletingBook}
+        onclick={() => void deleteWordbook()}
+      >
+        {deletingBook ? "删除中…" : "删除词书"}
+      </button>
+    </footer>
+  {/if}
 </dialog>
 
 <style>
@@ -1164,6 +1382,56 @@
 
   .book-note strong {
     color: var(--ink);
+  }
+
+  .book-manage-actions {
+    display: grid;
+    flex: none;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+
+  .book-manage-actions > span {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .danger-button {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 20px;
+    border: 1px solid color-mix(in srgb, var(--error) 40%, var(--line));
+    border-radius: var(--radius-pill);
+    color: var(--ink);
+    background: var(--error-pale);
+    cursor: pointer;
+    font-size: 0.92rem;
+    font-weight: 750;
+  }
+
+  .danger-button:hover {
+    border-color: var(--error);
+  }
+
+  .danger-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .danger-button.compact-button {
+    min-height: 38px;
+    padding: 0 14px;
+    font-size: 0.84rem;
   }
 
   .text-action {
@@ -1508,7 +1776,8 @@
     content: "!";
   }
 
-  .wordbook-dialog {
+  .wordbook-dialog,
+  .delete-dialog {
     width: min(calc(100% - 28px), 560px);
     max-height: calc(100dvh - 32px);
     overflow-y: auto;
@@ -1520,7 +1789,8 @@
     box-shadow: var(--shadow-lg);
   }
 
-  .wordbook-dialog::backdrop {
+  .wordbook-dialog::backdrop,
+  .delete-dialog::backdrop {
     background: color-mix(in srgb, var(--ink) 26%, transparent);
   }
 
@@ -1573,6 +1843,15 @@
     justify-content: flex-end;
     gap: 8px;
     padding: 0 22px 22px;
+  }
+
+  .delete-warning {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-soft);
+    background: var(--paper-deep);
+    font-size: 0.82rem;
   }
 
   @media (max-width: 900px) {

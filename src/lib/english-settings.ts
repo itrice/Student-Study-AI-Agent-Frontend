@@ -65,6 +65,11 @@ export interface ImportResult {
   rows: ImportRow[];
 }
 
+export interface VocabularyWordbookDeleted {
+  deleted: true;
+  textbookId: number;
+}
+
 const SEMESTER_LABELS: Record<Semester, string> = {
   full: "全册",
   upper: "上册",
@@ -80,6 +85,10 @@ export function vocabularyBookMeta(book: VocabularyBook): string {
   const grade = book.grade ? `${book.grade} 年级` : "";
   const semester = semesterLabel(book.semester);
   return [kind, grade, semester].filter(Boolean).join(" · ");
+}
+
+export function canManageWordbook(book: VocabularyBook): boolean {
+  return book.kind === "wordbook";
 }
 
 export function parseTrainingDuration(

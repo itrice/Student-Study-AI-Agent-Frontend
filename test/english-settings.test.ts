@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canManageWordbook,
   importStatusLabel,
   importSummary,
   parseTrainingDuration,
@@ -31,6 +32,29 @@ test("英语词书元信息只展示真实字段", () => {
   );
   assert.equal(semesterLabel("full"), "全册");
   assert.equal(semesterLabel(null), "");
+});
+
+test("只有用户自建词书允许显示管理操作", () => {
+  assert.equal(
+    canManageWordbook({
+      id: 7,
+      name: "自建词书",
+      kind: "wordbook",
+      grade: null,
+      semester: null
+    }),
+    true
+  );
+  assert.equal(
+    canManageWordbook({
+      id: 8,
+      name: "内置教材",
+      kind: "textbook",
+      grade: 6,
+      semester: "full"
+    }),
+    false
+  );
 });
 
 test("训练天数遵循 API 的 1 到 3650 整数约束", () => {
