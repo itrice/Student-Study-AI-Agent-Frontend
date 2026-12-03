@@ -21,33 +21,34 @@
   --line: #eceef0;
   --line-strong: #dfe4e8;
 
-  /* 学科主题色：语文暖橙 / 数学浅蓝 / 英语浅绿 */
-  --chinese: #ffd4a8;
-  --chinese-pale: #fff4e6;
-  --chinese-ink: #c77a2e;
-  --math: #a8d8ff;
-  --math-pale: #e6f3ff;
-  --math-ink: #25638f;
-  --english: #b7e4c7;
-  --english-pale: #ebf7ee;
-  --english-ink: #2f7a4f;
+  /* 学科主题色：语文暖橙 / 数学晴蓝 / 英语薄荷绿（更鲜明） */
+  --chinese: #ffc078;
+  --chinese-pale: #fff2e2;
+  --chinese-ink: #b4651c;
+  --math: #8fd0ff;
+  --math-pale: #e5f3ff;
+  --math-ink: #1f6fa6;
+  --english: #93ddb4;
+  --english-pale: #e9f9f1;
+  --english-ink: #23794f;
 
   /* 主色 / 状态色 */
-  --primary: #b7e4c7;
-  --primary-ink: #347456;
-  --success: #4fa872;
-  --success-pale: #ebf7ee;
-  --success-ink: #2f7a4f;
-  --notice: #e8a33d;
-  --notice-pale: #fff4e6;
-  --error: #d88674;
+  --primary: #93ddb4;
+  --primary-ink: #236b48;
+  --success: #43a96f;
+  --success-pale: #e9f9f1;
+  --success-ink: #23794f;
+  --notice: #ffb84d;
+  --notice-pale: #fff2e2;
+  --error: #f08a74;
   --error-pale: #fdeeeb;
 
   /* 圆角 */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 18px;
-  --radius-xl: 24px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 24px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
 
   /* 间距 */
   --space-xs: 4px;
@@ -139,11 +140,11 @@ svg {
 
 .brand-mark {
   display: grid;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--english-pale);
 }
 
@@ -162,7 +163,7 @@ svg {
   justify-content: center;
   gap: 4px;
   padding: 4px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--paper-deep);
 }
 
@@ -171,7 +172,7 @@ svg {
   min-height: 36px;
   align-items: center;
   padding: 0 16px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   color: var(--ink-soft);
   font-size: 0.9rem;
   font-weight: 500;
@@ -196,9 +197,9 @@ svg {
   min-height: 40px;
   align-items: center;
   gap: 6px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   color: var(--ink-soft);
   background: var(--card);
   box-shadow: var(--shadow-sm);
@@ -367,7 +368,7 @@ main {
   min-height: 44px;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   font-size: 0.92rem;
   font-weight: 700;
   transition:
@@ -378,18 +379,19 @@ main {
 
 .primary-button {
   gap: 8px;
-  padding: 0 20px;
+  padding: 0 22px;
   color: var(--primary-ink);
   background: var(--primary);
+  box-shadow: 0 6px 16px rgba(67, 169, 111, 0.18);
 }
 
 .primary-button:hover {
-  filter: brightness(0.94);
+  filter: brightness(0.95);
   transform: translateY(-1px);
 }
 
 .secondary-button {
-  padding: 0 18px;
+  padding: 0 20px;
   border: 1px solid var(--line);
   color: var(--ink);
   background: var(--card);
@@ -443,7 +445,7 @@ main {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  padding: 20px;
+  padding: 22px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--card);
@@ -459,10 +461,10 @@ main {
 
 .subject-tag {
   display: inline-flex;
-  min-height: 26px;
+  min-height: 28px;
   align-items: center;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
   font-size: 0.76rem;
   font-weight: 700;
 }
@@ -484,10 +486,10 @@ main {
 
 .subject-icon {
   display: grid;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   place-items: center;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
 }
 
 .subject-card-chinese .subject-icon {
@@ -529,10 +531,10 @@ main {
 }
 
 .progress-track {
-  height: 6px;
+  height: 8px;
   overflow: hidden;
   margin-top: 20px;
-  border-radius: 3px;
+  border-radius: var(--radius-pill);
   background: var(--paper-deep);
 }
 
@@ -628,14 +630,14 @@ main {
   min-height: 34px;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   color: var(--ink-soft);
   background: var(--paper-deep);
   font-size: 0.8rem;
 }
 
 .week-days span.done {
-  border-color: rgba(79, 168, 114, 0.28);
+  border-color: rgba(67, 169, 111, 0.28);
   color: var(--success-ink);
   background: var(--success-pale);
   font-weight: 800;
@@ -643,13 +645,13 @@ main {
 
 .week-days span.today {
   border-color: var(--notice);
-  box-shadow: inset 0 0 0 2px rgba(232, 163, 61, 0.12);
+  box-shadow: inset 0 0 0 2px rgba(255, 184, 77, 0.16);
 }
 
 .week-track {
   height: 8px;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   background: var(--paper-deep);
 }
 
@@ -937,6 +939,7 @@ main {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     padding: 7px 10px calc(7px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
+    border-radius: 20px 20px 0 0;
     background: rgba(255, 251, 245, 0.96);
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.04);
     backdrop-filter: blur(12px);
@@ -949,7 +952,7 @@ main {
     align-items: center;
     justify-content: center;
     gap: 2px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-pill);
     color: var(--ink-soft);
     font-size: 0.72rem;
     font-weight: 650;
