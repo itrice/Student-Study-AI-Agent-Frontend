@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, onDestroy } from "svelte";
   import QuestionBoxEditor from "./QuestionBoxEditor.svelte";
   import {
     ANSWER_TYPES,
@@ -45,6 +45,10 @@
   let busy = $state(false);
   let status = $state("");
   let error = $state("");
+  let elapsedSeconds = $state(0);
+  let retryCountdown = $state(0);
+  let busyTimer: number | undefined;
+  let retryTimer: number | undefined;
   let scan = $state<QuestionScan | null>(null);
   let selectedCandidateId = $state<number | null>(null);
   let selectionBusy = $state<string | null>(null);
@@ -133,6 +137,42 @@
     if (imageUrl.startsWith("blob:")) URL.revokeObjectURL(imageUrl);
   }
 
+  function startBusyClock() {
+    elapsedSeconds = 0;
+    stopBusyClock();
+    busyTimer = window.setInterval(() => {
+      elapsedSeconds += 1;
+    }, 1000);
+  }
+
+  function stopBusyClock() {
+    if (busyTimer) {
+      window.clearInterval(busyTimer);
+      busyTimer = undefined;
+    }
+  }
+
+  function startRetryCooldown(seconds: number) {
+    retryCountdown = seconds;
+    if (retryTimer) window.clearInterval(retryTimer);
+    retryTimer = window.setInterval(() => {
+      retryCountdown = Math.max(0, retryCountdown - 1);
+      if (retryCountdown === 0 && retryTimer) {
+        window.clearInterval(retryTimer);
+        retryTimer = undefined;
+      }
+    }, 1000);
+  }
+
+  function gatewayFailure(status?: number) {
+    return status === 504 || status === 503 || status === 502;
+  }
+
+  onDestroy(() => {
+    stopBusyClock();
+    if (retryTimer) window.clearInterval(retryTimer);
+  });
+
   function resetToUpload(deleteRemote = true) {
     if (deleteRemote && attachment && !scan) {
       void deleteAttachment(attachment.id).catch(() => {});
@@ -184,11 +224,13 @@
     step = "boxes";
     busy = true;
     error = "";
+    startBusyClock();
     status = "图片已加载，正在识别文字和题目边界…";
     try {
       await uploadAndRecognize(file);
     } finally {
       busy = false;
+      stopBusyClock();
     }
   }
 
@@ -212,23 +254,30 @@
       }
     } catch (cause) {
       const failure = cause as { status?: number; message?: string; code?: string };
-      error =
-        failure.code === "QUESTION_SUBJECT_OCR_UNAVAILABLE"
-          ? "当前学科暂未开放 OCR，请选择数学。"
-          : failure.message || "OCR 识别失败，请重试或换一张图片。";
+      if (gatewayFailure(failure.status)) {
+        error = "OCR 请求超时，服务端可能仍在处理，请稍等后点“重新识别这张图”。";
+        startRetryCooldown(15);
+      } else {
+        error =
+          failure.code === "QUESTION_SUBJECT_OCR_UNAVAILABLE"
+            ? "当前学科暂未开放 OCR，请选择数学。"
+            : failure.message || "OCR 识别失败，请重试或换一张图片。";
+      }
       status = "";
       if (uploaded && !attachment) attachment = uploaded;
     }
   }
 
   async function retryRecognition() {
-    if (!pendingFile || busy || !subject) return;
+    if (!pendingFile || busy || !subject || retryCountdown > 0) return;
     busy = true;
     error = "";
+    startBusyClock();
     try {
       await uploadAndRecognize(pendingFile);
     } finally {
       busy = false;
+      stopBusyClock();
     }
   }
 
@@ -245,7 +294,8 @@
   }
 
   async function confirmBoxes() {
-    if (!attachment || !ocr || !subject || busy || !selectedIds.length) return;
+    if (!attachment || !ocr || !subject || busy || retryCountdown > 0 || !selectedIds.length)
+      return;
     const ordered = [...questions]
       .filter((question) => selectedIds.includes(question.id))
       .sort(
@@ -258,6 +308,7 @@
     }
     busy = true;
     error = "";
+    startBusyClock();
     status = `正在分析 ${ordered.length} 个题框，未修改的题框会复用 OCR…`;
     try {
       const result = await confirmScanBoxes(attachment.id, {
@@ -300,9 +351,21 @@
       syncEditor(result.scan.candidates[0] ?? null);
       await tick();
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "题框确认失败，请重试。";
+      const failure = cause as { status?: number; message?: string; code?: string };
+      if (gatewayFailure(failure.status)) {
+        error =
+          `分析请求超过了网关等待时间（${failure.status}），服务端可能仍在处理，` +
+          "先不要重复点击。请等待倒计时结束后重试；仍超时的话，少勾几道题分次分析更稳。";
+        startRetryCooldown(20);
+        status = "分析超时，等待可重试。";
+      } else if (failure.code === "SCAN_IMAGE_ALREADY_BOUND") {
+        error = "这张图片已经绑定过题目，扫描必须使用新上传的图片。";
+      } else {
+        error = failure.message || "题框确认失败，请重试。";
+      }
     } finally {
       busy = false;
+      stopBusyClock();
     }
   }
 
@@ -621,7 +684,11 @@
         <div class="box-toolbar">
           <div>
             <h3>题目框确认</h3>
-            <p>{status || "正在识别文字和题目边界…"}</p>
+            <p>
+              {status || "正在识别文字和题目边界…"}{#if busy && elapsedSeconds > 0}
+                <span class="elapsed">已等待 {elapsedSeconds}s</span>
+              {/if}
+            </p>
           </div>
           <div class="box-toolbar-actions">
             <span class="selected-count">已选 {boxSelectedCount} 道</span>
@@ -634,9 +701,13 @@
             <button
               type="button"
               class="primary-button compact"
-              disabled={busy || !boxSelectedCount}
+              disabled={busy || !boxSelectedCount || retryCountdown > 0}
               onclick={confirmBoxes}
-            >{busy ? "处理中…" : "确认分析"}</button>
+            >{busy
+                ? "处理中…"
+                : retryCountdown > 0
+                  ? `等待 ${retryCountdown}s`
+                  : "确认分析"}</button>
           </div>
         </div>
 
@@ -656,6 +727,9 @@
           <div class="box-loading">
             <span class="spinner" aria-hidden="true"></span>
             <p>正在识别题目边界，请稍候…</p>
+            {#if elapsedSeconds > 0}
+              <p class="elapsed">已等待 {elapsedSeconds}s</p>
+            {/if}
           </div>
         {/if}
 
@@ -663,9 +737,12 @@
           <p class="scan-error" role="alert">{error}</p>
           {#if pendingFile}
             <div class="error-actions">
-              <button type="button" class="secondary-button compact" onclick={retryRecognition}>
-                重新识别这张图
-              </button>
+              <button
+                type="button"
+                class="secondary-button compact"
+                disabled={busy || retryCountdown > 0}
+                onclick={retryRecognition}
+              >{retryCountdown > 0 ? `等待 ${retryCountdown}s` : "重新识别这张图"}</button>
             </div>
           {/if}
         {/if}
@@ -1200,6 +1277,12 @@
   .selected-count {
     color: var(--ink-soft);
     font-size: 0.74rem;
+  }
+
+  .elapsed {
+    margin-left: 6px;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
   }
 
   .box-loading {
