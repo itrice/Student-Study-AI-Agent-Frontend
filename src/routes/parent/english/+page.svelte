@@ -34,6 +34,10 @@
   let selectedBookId = $state<number | null>(null);
   let planBookId = $state<number | null>(null);
   let pageRequest = 0;
+  let openMenuBookId = $state<number | null>(null);
+  let menuPosition = $state({ top: 0, left: 0 });
+  let menuTrigger = $state<HTMLButtonElement | null>(null);
+  let menuFirstItem = $state<HTMLButtonElement>();
 
   let wordbookDialog = $state<HTMLDialogElement>();
   let wordbookNameInput = $state<HTMLInputElement>();
@@ -78,6 +82,9 @@
   let selectedBook = $derived(
     books.find((book) => book.id === selectedBookId) ?? null
   );
+  let menuBook = $derived(
+    books.find((book) => book.id === openMenuBookId) ?? null
+  );
   let planBook = $derived(
     books.find((book) => book.id === planBookId) ?? null
   );
@@ -95,9 +102,6 @@
   let savedDays = $derived(plan?.durationDays ?? null);
   let planNeedsConfiguration = $derived(
     Boolean(plan) && !planLoading && !planError && !savedDays
-  );
-  let selectedBookCanManage = $derived(
-    Boolean(selectedBook && canManageWordbook(selectedBook))
   );
 
   function choosePlanBook(
@@ -185,6 +189,64 @@
     importFeedback = null;
     importResult = null;
     importResultPage = 1;
+    closeBookMenu();
+  }
+
+  function closeBookMenu(): void {
+    openMenuBookId = null;
+    menuTrigger = null;
+  }
+
+  function toggleBookMenu(
+    book: VocabularyBook,
+    trigger: HTMLButtonElement
+  ): void {
+    if (openMenuBookId === book.id) {
+      closeBookMenu();
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const width = 132;
+    menuPosition = {
+      top: Math.min(rect.bottom + 6, window.innerHeight - 104),
+      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+    };
+    openMenuBookId = book.id;
+    menuTrigger = trigger;
+    void tick().then(() => menuFirstItem?.focus({ preventScroll: true }));
+  }
+
+  function handleWindowPointerDown(event: PointerEvent): void {
+    if (!openMenuBookId) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(".book-menu-popover") ||
+      target?.closest(".book-menu-trigger")
+    ) {
+      return;
+    }
+    closeBookMenu();
+  }
+
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && openMenuBookId) {
+      event.preventDefault();
+      const trigger = menuTrigger;
+      closeBookMenu();
+      trigger?.focus({ preventScroll: true });
+    }
+  }
+
+  function editBookFromMenu(book: VocabularyBook): void {
+    const trigger = menuTrigger;
+    closeBookMenu();
+    openEditWordbookDialog(book, trigger ?? undefined);
+  }
+
+  function deleteBookFromMenu(book: VocabularyBook): void {
+    const trigger = menuTrigger;
+    closeBookMenu();
+    openDeleteDialog(book, trigger ?? undefined);
   }
 
   function openCreateWordbookDialog(): void {
@@ -581,6 +643,11 @@
   });
 </script>
 
+<svelte:window
+  onpointerdown={handleWindowPointerDown}
+  onkeydown={handleWindowKeydown}
+/>
+
 <svelte:head>
   <title>英语设置 · 家长中心</title>
   <meta
@@ -672,71 +739,96 @@
             {#if wordbooks.length}
               <p class="book-group-label">独立词书</p>
               {#each wordbooks as book (book.id)}
-                <button
+                <div
                   class="book-row"
                   class:is-selected={selectedBookId === book.id}
                   class:is-plan-book={planBookId === book.id}
-                  type="button"
-                  aria-pressed={selectedBookId === book.id}
-                  onclick={() => selectBook(book.id)}
                 >
-                  <span class="book-row-copy">
-                    <strong>{book.name}</strong>
-                    <small>{vocabularyBookMeta(book)}</small>
-                  </span>
-                  {#if planBookId === book.id}
-                    <span class="book-badge">听写中</span>
+                  <button
+                    class="book-row-select"
+                    type="button"
+                    aria-pressed={selectedBookId === book.id}
+                    onclick={() => selectBook(book.id)}
+                  >
+                    <span class="book-row-copy">
+                      <strong>{book.name}</strong>
+                      <small>{vocabularyBookMeta(book)}</small>
+                    </span>
+                    {#if planBookId === book.id}
+                      <span class="book-badge">听写中</span>
+                    {/if}
+                  </button>
+                  {#if canManageWordbook(book)}
+                    <button
+                      class="book-menu-trigger"
+                      type="button"
+                      aria-label={`打开《${book.name}》操作菜单`}
+                      aria-haspopup="menu"
+                      aria-expanded={openMenuBookId === book.id}
+                      onclick={(event) =>
+                        toggleBookMenu(book, event.currentTarget)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="5" cy="12" r="1.7"></circle>
+                        <circle cx="12" cy="12" r="1.7"></circle>
+                        <circle cx="19" cy="12" r="1.7"></circle>
+                      </svg>
+                    </button>
                   {/if}
-                </button>
+                </div>
               {/each}
             {/if}
 
             {#if textbooks.length}
               <p class="book-group-label">教材</p>
               {#each textbooks as book (book.id)}
-                <button
+                <div
                   class="book-row"
                   class:is-selected={selectedBookId === book.id}
                   class:is-plan-book={planBookId === book.id}
-                  type="button"
-                  aria-pressed={selectedBookId === book.id}
-                  onclick={() => selectBook(book.id)}
                 >
-                  <span class="book-row-copy">
-                    <strong>{book.name}</strong>
-                    <small>{vocabularyBookMeta(book)}</small>
-                  </span>
-                  {#if planBookId === book.id}
-                    <span class="book-badge">听写中</span>
-                  {/if}
-                </button>
+                  <button
+                    class="book-row-select"
+                    type="button"
+                    aria-pressed={selectedBookId === book.id}
+                    onclick={() => selectBook(book.id)}
+                  >
+                    <span class="book-row-copy">
+                      <strong>{book.name}</strong>
+                      <small>{vocabularyBookMeta(book)}</small>
+                    </span>
+                    {#if planBookId === book.id}
+                      <span class="book-badge">听写中</span>
+                    {/if}
+                  </button>
+                </div>
               {/each}
             {/if}
           </div>
         {/if}
 
-        {#if selectedBook && selectedBookCanManage}
-          <div class="book-manage-actions" aria-label={`${selectedBook.name}管理操作`}>
-            <span>{selectedBook.name}</span>
+        {#if menuBook && openMenuBookId !== null}
+          <div
+            class="book-menu-popover"
+            id={`book-menu-${menuBook.id}`}
+            style={`top: ${menuPosition.top}px; left: ${menuPosition.left}px;`}
+            role="menu"
+            aria-label={`${menuBook.name}管理操作`}
+          >
             <button
-              class="secondary-button compact-button"
+              class="book-menu-item"
               type="button"
-              onclick={(event) =>
-                openEditWordbookDialog(
-                  selectedBook,
-                  event.currentTarget as HTMLButtonElement
-                )}
+              role="menuitem"
+              bind:this={menuFirstItem}
+              onclick={() => editBookFromMenu(menuBook)}
             >
               修改
             </button>
             <button
-              class="danger-button compact-button"
+              class="book-menu-item is-danger"
               type="button"
-              onclick={(event) =>
-                openDeleteDialog(
-                  selectedBook,
-                  event.currentTarget as HTMLButtonElement
-                )}
+              role="menuitem"
+              onclick={() => deleteBookFromMenu(menuBook)}
             >
               删除
             </button>
@@ -1350,14 +1442,36 @@
     min-height: 58px;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 9px 11px;
+    gap: 6px;
+    padding: 9px 9px 9px 11px;
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
     color: var(--ink);
     background: transparent;
-    cursor: pointer;
+    cursor: default;
     text-align: left;
+  }
+
+  .book-row-select {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+  }
+
+  .book-row-select:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid color-mix(in srgb, var(--english) 65%, var(--line));
+    outline-offset: 2px;
   }
 
   .book-row:hover {
@@ -1407,6 +1521,81 @@
     background: var(--card);
   }
 
+  .book-menu-trigger {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    color: var(--ink-soft);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .book-menu-trigger:hover,
+  .book-menu-trigger[aria-expanded="true"] {
+    border-color: var(--line);
+    color: var(--ink);
+    background: var(--card);
+  }
+
+  .book-menu-trigger:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--english) 65%, var(--line));
+    outline-offset: 2px;
+  }
+
+  .book-menu-trigger svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+  }
+
+  .book-menu-popover {
+    position: fixed;
+    z-index: 40;
+    display: grid;
+    width: 132px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    box-shadow: var(--shadow-md);
+  }
+
+  .book-menu-item {
+    min-height: 38px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 10px;
+    color: var(--ink);
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 700;
+    text-align: left;
+  }
+
+  .book-menu-item:hover {
+    background: var(--paper-deep);
+  }
+
+  .book-menu-item.is-danger {
+    color: color-mix(in srgb, var(--error) 45%, var(--ink));
+  }
+
+  .book-menu-item.is-danger:hover {
+    background: var(--error-pale);
+  }
+
+  .book-menu-item:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--english) 65%, var(--line));
+    outline-offset: -2px;
+  }
+
   .target-book {
     max-width: 48%;
     overflow: hidden;
@@ -1452,26 +1641,6 @@
 
   .book-note strong {
     color: var(--ink);
-  }
-
-  .book-manage-actions {
-    display: grid;
-    flex: none;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 6px;
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
-
-  .book-manage-actions > span {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--ink-soft);
-    font-size: 0.74rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .danger-button {
