@@ -5,6 +5,7 @@
     dictationPauseSeconds,
     findChineseVoice
   } from "../../lib/dictation-playback";
+  import { runDoubleRead } from "../../lib/dictation-cycle";
   import { legacySettingsUrl } from "../../lib/legacy";
   import {
     chineseAudioHash,
@@ -14,8 +15,9 @@
 
   type ReviewStatus = "active" | "mastered";
   type ViewMode = "new" | "review";
-  type PageKind = "dictation" | "list" | "result";
+  type PageKind = "dictation" | "grading" | "list" | "result";
   type PlaybackMode = "auto" | "manual";
+  type ReadStage = "idle" | "read1" | "gap" | "read2";
   type PlaybackState =
     | "idle"
     | "speaking"
@@ -121,10 +123,10 @@
   let dictationSource = $state<"new" | "review">("new");
   let grading = $state<GradingItem[]>([]);
   let gradingIndex = $state(0);
-  let answerVisible = $state(false);
   let resultMessage = $state("");
   let playbackMode = $state<PlaybackMode>("manual");
   let playbackState = $state<PlaybackState>("idle");
+  let readStage = $state<ReadStage>("idle");
   let autoPaused = $state(false);
   let playbackNotice = $state("");
   let countdownSeconds = $state<number | null>(null);
@@ -161,9 +163,12 @@
   );
   let playbackStatusText = $derived.by(() => {
     if (playbackState === "speaking") {
-      return "正在播放";
+      return readStage === "read2" ? "正在第 2 遍朗读" : "正在播放";
     }
     if (playbackState === "waiting") {
+      if (readStage === "gap") {
+        return `${countdownSeconds ?? 0} 秒后播放第 2 遍`;
+      }
       return `${countdownSeconds ?? 0} 秒后进入下一词`;
     }
     if (playbackState === "paused") {
@@ -363,9 +368,70 @@
       return { ok: false, message: "当前字词缺少可朗读内容。" };
     }
     const token = ++speechToken;
-    const prebuilt = await playPrebuiltAudio(text, token);
-    if (prebuilt && (prebuilt.ok || prebuilt.cancelled)) return prebuilt;
+    const preferred = await resolveSpeechSource(text);
     if (token !== speechToken) return { ok: false, cancelled: true };
+    // 同一次双次朗读固定使用同一语音来源：首轮降级后，第 2 轮沿用降级结果。
+    let activeSource: "prebuilt" | "browser" = preferred;
+
+    const outcome = await runDoubleRead({
+      playOnce: async (round) => {
+        if (token !== speechToken) return { ok: false, cancelled: true };
+        readStage = round === 1 ? "read1" : "read2";
+        playbackState = "speaking";
+        countdownSeconds = null;
+        const result = await playOneRound(text, activeSource, token);
+        if (
+          !result.ok &&
+          !result.cancelled &&
+          activeSource === "prebuilt" &&
+          token === speechToken
+        ) {
+          activeSource = "browser";
+          return playOneRound(text, activeSource, token);
+        }
+        return result;
+      },
+      waitGap: async (milliseconds) => {
+        if (token !== speechToken) return false;
+        readStage = "gap";
+        playbackState = "waiting";
+        const completed = await waitForDictationInterval(milliseconds);
+        if (token !== speechToken) return false;
+        return completed;
+      }
+    });
+    if (token === speechToken) {
+      readStage = "idle";
+      if (outcome.ok) playbackState = "idle";
+    }
+    if (outcome.cancelled) return { ok: false, cancelled: true };
+    if (!outcome.ok) return { ok: false, message: outcome.message };
+    return { ok: true };
+  }
+
+  async function resolveSpeechSource(
+    text: string
+  ): Promise<"prebuilt" | "browser"> {
+    try {
+      const manifest = await loadVocabAudioManifest();
+      if (chineseAudioHash(manifest, text)) return "prebuilt";
+    } catch {
+      // 语音包不可用时继续使用浏览器语音兜底。
+    }
+    return "browser";
+  }
+
+  async function playOneRound(
+    text: string,
+    source: "prebuilt" | "browser",
+    token: number
+  ): Promise<PlaybackResult> {
+    if (source === "prebuilt") {
+      const prebuilt = await playPrebuiltAudio(text, token);
+      if (prebuilt && (prebuilt.ok || prebuilt.cancelled)) return prebuilt;
+      if (token !== speechToken) return { ok: false, cancelled: true };
+      return { ok: false, message: "预生成语音播放失败。" };
+    }
     return playBrowserSpeech(text, token);
   }
 
@@ -386,6 +452,7 @@
       resolve(false);
     }
     countdownSeconds = null;
+    readStage = "idle";
     if (speechSupported()) window.speechSynthesis.cancel();
   }
 
@@ -527,12 +594,11 @@
     }
 
     if (index >= grading.length - 1) {
-      finishDictationFlow();
+      startGrading();
       return;
     }
 
     gradingIndex = index + 1;
-    answerVisible = false;
     void preloadUpcomingAudio(grading, gradingIndex);
     await tick();
     await runAutoPlayback();
@@ -591,6 +657,10 @@
 
   async function handleReadCurrent(): Promise<void> {
     if (!currentGrading || busy) return;
+    if (phase === "grading") {
+      await speakCurrentOnce();
+      return;
+    }
     if (playbackMode === "auto" && !autoPaused && !flowCompleted) {
       cancelPlayback();
       await runAutoPlayback();
@@ -599,19 +669,23 @@
     await speakCurrentOnce();
   }
 
-  function finishDictationFlow(): void {
+  function startGrading(): void {
     cancelPlayback();
-    playbackState = "finished";
+    playbackState = "idle";
+    readStage = "idle";
     autoPaused = false;
     flowCompleted = true;
-    const missing = getMissingGradingItems();
-    if (missing.length) {
-      showMissing = true;
-      actionMessage = "";
-      return;
-    }
     showMissing = false;
     actionMessage = "";
+    playbackNotice = "";
+    phase = "grading";
+    gradingIndex = 0;
+    void preloadUpcomingAudio(grading, 0);
+  }
+
+  function skipToGrading(): void {
+    if (phase !== "dictation") return;
+    startGrading();
   }
 
   function jumpToMissing(index: number): void {
@@ -620,9 +694,10 @@
     playbackMode = "manual";
     autoPaused = false;
     playbackState = "idle";
+    phase = "grading";
     gradingIndex = index;
-    answerVisible = false;
-    flowCompleted = false;
+    flowCompleted = true;
+    showMissing = false;
     playbackNotice = "";
   }
 
@@ -781,12 +856,12 @@
       dictationSource = source;
       grading = data.items.map((item) => ({ ...item, correct: null }));
       gradingIndex = 0;
-      answerVisible = false;
       resultMessage = "";
       cancelPlayback();
       clearPreloadedAudio();
       playbackMode = "manual";
       playbackState = "idle";
+      readStage = "idle";
       autoPaused = false;
       playbackNotice = "";
       showMissing = false;
@@ -803,16 +878,17 @@
   }
 
   function markCurrent(correct: boolean) {
+    if (phase !== "grading") return;
     const current = currentGrading;
     if (!current) return;
     current.correct = correct;
-    answerVisible = true;
     if (actionMessage.startsWith("还有 ")) {
       const remaining = getMissingGradingItems();
       actionMessage = remaining.length
         ? `还有 ${remaining.length} 个字词未标记`
-        : "遗漏已补齐，请完成听写后提交。";
+        : "遗漏已补齐，可以提交了。";
     }
+    if (allMarked) showMissing = false;
   }
 
   async function moveDictation(direction: -1 | 1): Promise<void> {
@@ -820,10 +896,9 @@
     if (next < 0 || next >= grading.length) return;
     cancelPlayback();
     gradingIndex = next;
-    answerVisible = false;
-    flowCompleted = false;
     playbackNotice = "";
     playbackState = "idle";
+    readStage = "idle";
     void preloadUpcomingAudio(grading, next);
     await tick();
     if (phase !== "dictation" || gradingIndex !== next) return;
@@ -841,21 +916,19 @@
       playbackMode === "manual" &&
       gradingIndex === grading.length - 1
     ) {
-      finishDictationFlow();
+      startGrading();
       return;
     }
     await moveDictation(1);
   }
 
   async function submitDictation() {
-    if (busy) return;
+    if (busy || phase !== "grading") return;
     const missing = getMissingGradingItems();
     if (missing.length) {
       cancelPlayback();
-      flowCompleted = true;
-      playbackState = "finished";
       showMissing = true;
-      actionMessage = "";
+      actionMessage = `还有 ${missing.length} 个字词未标记，点下方遗漏项补标。`;
       return;
     }
     cancelPlayback();
@@ -1162,7 +1235,7 @@
         </div>
       {/if}
     </div>
-  {:else if phase === "dictation" && currentGrading}
+  {:else if (phase === "dictation" || phase === "grading") && currentGrading}
     <div class="dictation-card">
       <header class="dictation-heading">
         <button
@@ -1174,153 +1247,205 @@
           返回
         </button>
         <h2>
-          {dictationSource === "new" ? "今日新字词" : "复习已学字词"}
+          {phase === "grading"
+            ? "核对批改"
+            : dictationSource === "new"
+              ? "今日新字词"
+              : "复习已学字词"}
         </h2>
         <strong>{gradingIndex + 1} / {grading.length}</strong>
       </header>
-      <div class="playback-controls">
-        <div class="playback-mode-group">
-          <span class="playback-label">播放模式</span>
-          <div class="playback-modes" role="group" aria-label="听写播放模式">
-            <button
-              type="button"
-              class:active={playbackMode === "manual"}
-              aria-pressed={playbackMode === "manual"}
-              onclick={selectManualPlayback}
-            >
-              手动播放
-            </button>
-            <button
-              type="button"
-              class:active={playbackMode === "auto"}
-              aria-pressed={playbackMode === "auto"}
-              onclick={startAutoPlayback}
-            >
-              自动播放
-            </button>
-          </div>
-        </div>
-        <button
-          class="read-current-button"
-          type="button"
-          onclick={handleReadCurrent}
-          disabled={busy}
-        >
-          朗读当前字词
-        </button>
-        {#if playbackMode === "auto"}
-          <button
-            class="pause-playback-button"
-            type="button"
-            onclick={autoPaused ? resumeAutoPlayback : pauseAutoPlayback}
-            disabled={
-              flowCompleted ||
-              (!autoPaused &&
-                playbackState !== "speaking" &&
-                playbackState !== "waiting")
-            }
-          >
-            {autoPaused ? "继续自动播放" : "暂停自动播放"}
-          </button>
-        {/if}
-      </div>
-      {#if playbackStatusText}
-        <p class="playback-status" aria-live="polite">
-          {playbackStatusText}
-        </p>
-      {/if}
-      {#if playbackNotice}
-        <p class="playback-notice" role="alert">{playbackNotice}</p>
-      {/if}
-      <div class="dictation-prompt">
-        <p>{currentGrading.prompt}</p>
-        {#if answerVisible}
-          <strong class="dictation-answer">{currentGrading.answer}</strong>
-          <small>{currentGrading.meaning}</small>
-        {:else}
-          <button
-            class="text-action"
-            type="button"
-            onclick={() => (answerVisible = true)}
-          >
-            核对答案
-          </button>
-        {/if}
-      </div>
-      <div class="dictation-marks" aria-label="标记当前字词">
-        <button
-          type="button"
-          class:active={currentGrading.correct === true}
-          onclick={() => markCurrent(true)}
-        >
-          对
-        </button>
-        <button
-          type="button"
-          class:active={currentGrading.correct === false}
-          onclick={() => markCurrent(false)}
-        >
-          错
-        </button>
-      </div>
-      <div class="dictation-nav">
-        <button
-          class="secondary-button compact-action"
-          type="button"
-          disabled={gradingIndex === 0}
-          onclick={() => moveDictation(-1)}
-        >
-          上一个
-        </button>
-        <span>已标记 {markedCount} / {grading.length}</span>
-        <button
-          class="secondary-button compact-action"
-          type="button"
-          disabled={
-            gradingIndex >= grading.length - 1 &&
-            playbackMode !== "manual"
-          }
-          onclick={handleDictationNext}
-        >
-          {playbackMode === "manual" &&
-          gradingIndex === grading.length - 1
-            ? "完成听写"
-            : "下一个"}
-        </button>
-      </div>
-      {#if showMissing && missingItems.length}
-        <section class="missing-panel" aria-labelledby="missing-title">
-          <div>
-            <h3 id="missing-title">
-              还有 {missingItems.length} 个字词未标记
-            </h3>
-            <p>点击遗漏项返回对应字词补标。</p>
-          </div>
-          <div class="missing-list">
-            {#each missingItems as item}
+
+      {#if phase === "dictation"}
+        <div class="playback-controls">
+          <div class="playback-mode-group">
+            <span class="playback-label">播放模式</span>
+            <div class="playback-modes" role="group" aria-label="听写播放模式">
               <button
                 type="button"
-                onclick={() => jumpToMissing(item.index)}
+                class:active={playbackMode === "manual"}
+                aria-pressed={playbackMode === "manual"}
+                onclick={selectManualPlayback}
               >
-                <span>第 {item.index + 1} 个</span>
-                <strong>{item.answer}</strong>
+                手动播放
               </button>
-            {/each}
+              <button
+                type="button"
+                class:active={playbackMode === "auto"}
+                aria-pressed={playbackMode === "auto"}
+                onclick={startAutoPlayback}
+              >
+                自动播放
+              </button>
+            </div>
           </div>
-        </section>
-      {:else if flowCompleted && allMarked}
-        <p class="completion-ready">全部字词已标记，请核对后提交。</p>
+          <button
+            class="read-current-button"
+            type="button"
+            onclick={handleReadCurrent}
+            disabled={busy}
+          >
+            朗读当前字词
+          </button>
+          {#if playbackMode === "auto"}
+            <button
+              class="pause-playback-button"
+              type="button"
+              onclick={autoPaused ? resumeAutoPlayback : pauseAutoPlayback}
+              disabled={
+                flowCompleted ||
+                (!autoPaused &&
+                  playbackState !== "speaking" &&
+                  playbackState !== "waiting")
+              }
+            >
+              {autoPaused ? "继续自动播放" : "暂停自动播放"}
+            </button>
+          {/if}
+        </div>
+        {#if playbackStatusText}
+          <p class="playback-status" aria-live="polite">
+            {playbackStatusText}
+          </p>
+        {/if}
+        {#if playbackNotice}
+          <p class="playback-notice" role="alert">{playbackNotice}</p>
+        {/if}
+        <div class="dictation-prompt">
+          <p>{currentGrading.prompt}</p>
+        </div>
+        <div class="dictation-nav">
+          <button
+            class="secondary-button compact-action"
+            type="button"
+            disabled={gradingIndex === 0}
+            onclick={() => moveDictation(-1)}
+          >
+            上一个
+          </button>
+          <span>第 {gradingIndex + 1} 个，共 {grading.length} 个</span>
+          {#if playbackMode === "manual" && gradingIndex === grading.length - 1}
+            <button
+              class="primary-button compact-action"
+              type="button"
+              onclick={startGrading}
+            >
+              完成听写
+            </button>
+          {:else}
+            <button
+              class="secondary-button compact-action"
+              type="button"
+              disabled={gradingIndex >= grading.length - 1}
+              onclick={handleDictationNext}
+            >
+              下一个
+            </button>
+          {/if}
+        </div>
+        {#if playbackMode === "auto"}
+          <button class="text-action" type="button" onclick={skipToGrading}>
+            听写完成，开始核对
+          </button>
+        {/if}
+      {:else}
+        <div class="grading-answer" aria-live="polite">
+          <span class="grading-label">答案</span>
+          <strong class="dictation-answer">{currentGrading.answer}</strong>
+          {#if currentGrading.pinyin}
+            <small class="grading-detail">{currentGrading.pinyin}</small>
+          {/if}
+          <small class="grading-detail">{currentGrading.meaning}</small>
+        </div>
+        <div class="grading-toolbar">
+          <button
+            class="read-current-button"
+            type="button"
+            onclick={handleReadCurrent}
+            disabled={busy}
+          >
+            朗读当前字词
+          </button>
+          {#if playbackStatusText}
+            <span class="playback-status" aria-live="polite">
+              {playbackStatusText}
+            </span>
+          {/if}
+        </div>
+        {#if playbackNotice}
+          <p class="playback-notice" role="alert">{playbackNotice}</p>
+        {/if}
+        <div class="dictation-marks" aria-label="标记当前字词">
+          <button
+            type="button"
+            class:active={currentGrading.correct === true}
+            aria-pressed={currentGrading.correct === true}
+            onclick={() => markCurrent(true)}
+          >
+            对
+          </button>
+          <button
+            type="button"
+            class:active={currentGrading.correct === false}
+            aria-pressed={currentGrading.correct === false}
+            onclick={() => markCurrent(false)}
+          >
+            错
+          </button>
+        </div>
+        <div class="dictation-nav">
+          <button
+            class="secondary-button compact-action"
+            type="button"
+            disabled={gradingIndex === 0}
+            onclick={() => moveDictation(-1)}
+          >
+            上一个
+          </button>
+          <span>已标记 {markedCount} / {grading.length}</span>
+          <button
+            class="secondary-button compact-action"
+            type="button"
+            disabled={gradingIndex >= grading.length - 1}
+            onclick={() => moveDictation(1)}
+          >
+            下一个
+          </button>
+        </div>
+        {#if showMissing && missingItems.length}
+          <section class="missing-panel" aria-labelledby="missing-title">
+            <div>
+              <h3 id="missing-title">
+                还有 {missingItems.length} 个字词未标记
+              </h3>
+              <p>点击遗漏项返回对应字词补标。</p>
+            </div>
+            <div class="missing-list">
+              {#each missingItems as item}
+                <button
+                  type="button"
+                  onclick={() => jumpToMissing(item.index)}
+                >
+                  <span>第 {item.index + 1} 个</span>
+                  <strong>{item.answer}</strong>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {:else if allMarked}
+          <p class="completion-ready">全部字词已标记，请核对后提交。</p>
+        {/if}
+        <div class="dictation-submit">
+          <button
+            class="primary-button"
+            type="button"
+            disabled={busy}
+            onclick={submitDictation}
+          >
+            {busy ? "提交中…" : "提交听写结果"}
+          </button>
+        </div>
       {/if}
-      <div class="dictation-submit">
-        <button
-          class="primary-button"
-          type="button"
-          disabled={busy}
-          onclick={submitDictation}
-        >
-          {busy ? "提交中…" : "提交听写结果"}
-        </button>
-      </div>
     </div>
     {#if showExitConfirm}
       <div class="exit-backdrop">
@@ -1769,8 +1894,35 @@
     font-size: 1.8rem;
   }
 
-  .dictation-prompt small {
+  .grading-answer {
+    display: grid;
+    min-height: 150px;
+    place-items: center;
+    align-content: center;
+    gap: 6px;
+    padding: 20px;
+    border-radius: var(--radius-md);
+    background: var(--chinese-pale);
+    text-align: center;
+  }
+
+  .grading-label {
+    color: var(--chinese-ink);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+  }
+
+  .grading-detail {
     color: var(--ink-soft);
+    font-size: 0.82rem;
+  }
+
+  .grading-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
   }
 
   .text-action {
