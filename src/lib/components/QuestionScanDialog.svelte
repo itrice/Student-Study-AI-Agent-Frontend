@@ -1323,12 +1323,6 @@
           <div class="box-toolbar-actions">
             <button
               type="button"
-              class="text-button"
-              disabled={!scan || cancelBusy || !scanProcessing}
-              onclick={cancelCurrentScan}
-            >{cancelBusy ? "取消中…" : "取消任务"}</button>
-            <button
-              type="button"
               class="secondary-button compact"
               disabled={busy}
               onclick={() => resetToUpload(true)}
@@ -1336,72 +1330,60 @@
           </div>
         </div>
 
-        {#if scan}
-          <div class="scan-meta">
-            <div>
-              <span class="scan-chip">扫描 #{scan.id}</span>
-              <span class="scan-chip">阶段 {stageLabel(scanStage || scan.stage)}</span>
-              <span class="scan-chip">{scanPercent}%</span>
-              <span class="scan-chip" class:live={scan.status === "processing"}>
-                {scan.status === "queued"
-                  ? "排队中"
-                  : scan.status === "processing"
-                    ? "处理中"
-                    : scan.status === "cancelled"
-                      ? "已取消"
-                      : scan.status === "failed"
-                        ? "失败"
-                        : "已就绪"}
-              </span>
-            </div>
-            <span class="scan-expiry">
-              有效至 {new Date(scan.expiresAt).toLocaleString("zh-CN", {
-                month: "numeric",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit"
-              })}
-            </span>
-          </div>
-          <div class="scan-progress" role="status">
-            {#if scanProcessing}<span class="spinner" aria-hidden="true"></span>{/if}
-            <div>
-              <strong>{pollNote || "正在后台处理扫描…"}</strong>
-              <p>
-                {stageLabel(scan.stage)} · 已完成 {scanPercent}%
-                {#if scan.progress?.current !== undefined && scan.progress?.total !== undefined}
-                  · {scan.progress.current}/{scan.progress.total}
+        <div class="processing-stage">
+          {#if imageUrl}
+            <div class="processing-canvas">
+              <img src={imageUrl} alt="待识别作业页" />
+              <div class="processing-overlay" role="status" aria-live="polite">
+                {#if scanProcessing}<span class="spinner" aria-hidden="true"></span>{/if}
+                <strong>{pollNote || (scan ? stageLabel(scan.stage) : "正在上传图片…")}</strong>
+                {#if scan}
+                  <p>
+                    {stageLabel(scan.stage)} · {scanPercent}%
+                    {#if scan.progress?.current !== undefined && scan.progress?.total !== undefined}
+                      · {scan.progress.current}/{scan.progress.total}
+                    {/if}
+                  </p>
+                  <div
+                    class="overlay-track"
+                    role="progressbar"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow={scanPercent}
+                  >
+                    <div class="overlay-bar" style:width={`${scanPercent}%`}></div>
+                  </div>
+                {:else}
+                  <p>{status || "正在上传图片…"}</p>
+                  <div class="overlay-track"><div class="overlay-bar indeterminate"></div></div>
                 {/if}
-              </p>
+                {#if scan && scanProcessing}
+                  <div class="overlay-actions">
+                    <button
+                      type="button"
+                      class="overlay-button"
+                      disabled={cancelBusy}
+                      onclick={cancelCurrentScan}
+                    >{cancelBusy ? "取消中…" : "取消任务"}</button>
+                    <button
+                      type="button"
+                      class="overlay-button ghost"
+                      onclick={() => {
+                        pollStopped = true;
+                        pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
+                      }}
+                    >停止刷新</button>
+                  </div>
+                {/if}
+              </div>
             </div>
-            {#if scanProcessing}
-              <button
-                type="button"
-                class="secondary-button compact"
-                disabled={cancelBusy}
-                onclick={cancelCurrentScan}
-              >{cancelBusy ? "取消中…" : "取消任务"}</button>
-              <button
-                type="button"
-                class="secondary-button compact"
-                onclick={() => {
-                  pollStopped = true;
-                  pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
-                }}
-              >停止刷新</button>
-            {/if}
-          </div>
-        {/if}
-
-        {#if imageUrl}
-          <div class="processing-preview">
-            <img src={imageUrl} alt="待识别作业页" />
-          </div>
-        {/if}
-
-        {#if analyzeBusy}
-          <p class="scan-hint">{analyzeNote || "正在逐题分析…"}</p>
-        {/if}
+          {:else}
+            <div class="processing-placeholder" role="status">
+              <span class="spinner" aria-hidden="true"></span>
+              <strong>{status || "正在上传图片…"}</strong>
+            </div>
+          {/if}
+        </div>
 
         {#if error}
           <p class="scan-error" role="alert">{error}</p>
@@ -3028,21 +3010,113 @@
     font-size: 0.76rem;
   }
 
-  .processing-preview {
+  .processing-stage {
     display: flex;
     justify-content: center;
+  }
+
+  .processing-canvas {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--paper-deep);
   }
 
-  .processing-preview img {
+  .processing-canvas img {
     display: block;
     width: auto;
     max-width: 100%;
-    max-height: 46dvh;
+    max-height: 52dvh;
     object-fit: contain;
+  }
+
+  .processing-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 16px;
+    background: rgba(16, 24, 20, 0.52);
+    color: #fff;
+    text-align: center;
+    backdrop-filter: blur(1.5px);
+  }
+
+  .processing-overlay strong {
+    font-size: 0.92rem;
+    font-weight: 800;
+  }
+
+  .processing-overlay p {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 0.74rem;
+  }
+
+  .overlay-track {
+    width: min(300px, 68%);
+    height: 6px;
+    margin-top: 2px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.26);
+  }
+
+  .overlay-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: #fff;
+    transition: width 360ms ease;
+  }
+
+  .overlay-bar.indeterminate {
+    width: 38%;
+    animation: overlay-slide 1.25s ease-in-out infinite;
+  }
+
+  @keyframes overlay-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(280%); }
+  }
+
+  .overlay-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .overlay-button {
+    padding: 4px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.62);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .overlay-button.ghost {
+    background: transparent;
+    border-color: rgba(255, 255, 255, 0.38);
+  }
+
+  .processing-placeholder {
+    display: grid;
+    min-height: 200px;
+    width: 100%;
+    place-items: center;
+    gap: 8px;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--paper-deep);
+    color: var(--ink-soft);
   }
 
   .scan-hint {
