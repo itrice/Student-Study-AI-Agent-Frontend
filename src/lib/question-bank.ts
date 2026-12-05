@@ -1,4 +1,4 @@
-import { api, apiBase } from "./api";
+import { api, apiBase, apiDetailed } from "./api";
 import type { QuestionSubject } from "./question-tags";
 
 export type { QuestionSubject };
@@ -342,6 +342,10 @@ export interface OcrBlock {
   bbox: [number, number, number, number];
   confidence: number | null;
   region: ScanRegion;
+  writingType?: "printed" | "handwritten" | "mixed" | "unknown";
+  writingTypeConfidence?: number | null;
+  segments?: Array<Record<string, unknown>>;
+  pageNo?: number;
 }
 
 export interface OcrQuestion {
@@ -389,6 +393,29 @@ export interface ScanPart {
   confidence: number | null;
   pendingReasons: string[];
   answerSource: "system_suggested" | "user_confirmed";
+  origin?: "printed" | "handwritten" | "model" | "user";
+  suggestedAnswerOrigin?: "model" | "user";
+  answerReviewStatus?: "pending" | "confirmed";
+}
+
+export interface ScanFailureTarget {
+  level?: string;
+  field?: string;
+  partNo?: number;
+  blockId?: string;
+  region?: ScanRegion;
+  [key: string]: unknown;
+}
+
+export interface ScanFailure {
+  code: string;
+  severity: "blocker" | "warning";
+  retryable?: boolean;
+  message: string;
+  resolution?: string;
+  target?: ScanFailureTarget;
+  resolvedBy?: number | null;
+  resolvedAt?: string | null;
 }
 
 export interface ScanCandidate {
@@ -421,14 +448,55 @@ export interface ScanCandidate {
   recognitionError?: string;
   imageUrl: string;
   importedQuestionId: number | null;
+  analysisStatus?: "pending" | "running" | "succeeded" | "failed";
+  reviewStatus?: "pending" | "confirmed" | "excluded";
+  version?: number;
+  pageNo?: number;
+  failures?: ScanFailure[];
+  unresolvedBlockerCount?: number;
+  warningCount?: number;
+  canConfirm?: boolean;
+  canImport?: boolean;
+  importedAt?: string | null;
+  importBatchId?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
 
+export interface ScanProgress {
+  candidates?: number;
+  stage?: string;
+  ocr?: number;
+  analyzed?: number;
+  total?: number;
+  percent?: number;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
+export type ScanStatus =
+  | "queued"
+  | "processing"
+  | "ready"
+  | "partial"
+  | "failed"
+  | "cancelled"
+  | "expired";
+
+export type ScanStage =
+  | "queued"
+  | "ocr"
+  | "grouping"
+  | "question_analysis"
+  | "evidence_validation"
+  | "content_validation"
+  | "complete";
+
 export interface QuestionScan {
   id: number;
   subject: QuestionSubject;
-  status: "ready" | "failed" | "expired";
+  status: ScanStatus;
+  stage?: ScanStage;
   expired?: boolean;
   scanMode: "single" | "multi";
   analysisStage: "empty" | "discovered" | "partially_analyzed" | "analyzed";
@@ -438,6 +506,10 @@ export interface QuestionScan {
   analyzedCount: number;
   selectedDiscoveredCount: number;
   incompleteSelectedCount: number;
+  confirmedCount?: number;
+  importableCount?: number;
+  blockedCount?: number;
+  progress?: ScanProgress;
   images: ScanImage[];
   candidates: ScanCandidate[];
   canAnalyze: boolean;
@@ -481,18 +553,106 @@ export function getOcrBoxes(id: number, subject: QuestionSubject): Promise<OcrRe
   });
 }
 
-export function confirmScanBoxes(
+export async function confirmScanBoxes(
   id: number,
   payload: ConfirmScanPayload
-): Promise<ConfirmScanResult> {
-  return api<ConfirmScanResult>(`/attachments/${id}/ocr-boxes/confirm`, {
+): Promise<{
+  scan: QuestionScan | null;
+  scanId: number | null;
+  status: number;
+  analyzedCount: number;
+  failedCount: number;
+}> {
+  const result = await apiDetailed<ConfirmScanResult>(`/attachments/${id}/ocr-boxes/confirm`, {
     method: "POST",
     body: JSON.stringify(payload)
   });
+  const normalized = await resolveScanResponse(result.data);
+  return {
+    scan: normalized.scan,
+    scanId: normalized.scanId,
+    status: result.status,
+    analyzedCount: result.data?.analyzedCount ?? 0,
+    failedCount: result.data?.failedCount ?? 0
+  };
 }
 
 export function getScan(id: number): Promise<QuestionScan> {
   return api<QuestionScan>(`/questions/scans/${id}`);
+}
+
+/**
+ * 创建扫描任务。服务端为异步：202 + { scanId, status, statusUrl }，
+ * 默认使用 Idempotency-Key 防止重复建单。
+ */
+export async function createScan(
+  body: {
+    subject: QuestionSubject;
+    attachmentIds: number[];
+    scanMode?: "single" | "multi";
+  },
+  idempotencyKey: string = createIdempotencyKey()
+): Promise<{ scanId: number; status: ScanStatus; statusUrl?: string; httpStatus: number }> {
+  const result = await apiDetailed<{ scanId?: number; status?: ScanStatus; statusUrl?: string }>(
+    "/questions/scans",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(body)
+    }
+  );
+  const scanId = result.data?.scanId;
+  if (typeof scanId !== "number") {
+    throw Object.assign(new Error("扫描任务创建失败：服务端没有返回 scanId。"), {
+      code: "SCAN_ID_MISSING",
+      status: result.status
+    });
+  }
+  return {
+    scanId,
+    status: result.data?.status ?? "queued",
+    statusUrl: result.data?.statusUrl,
+    httpStatus: result.status
+  };
+}
+
+export function cancelScan(id: number): Promise<QuestionScan> {
+  return api<QuestionScan>(`/questions/scans/${id}/cancel`, { method: "POST" });
+}
+
+export const SCAN_POLL_INTERVAL_MS = 1500;
+export const SCAN_POLL_TIMEOUT_MS = 10 * 60 * 1000;
+
+export function isScanRunning(scan: QuestionScan | null | undefined) {
+  return scan?.status === "queued" || scan?.status === "processing";
+}
+
+export async function waitForScan(
+  id: number,
+  options: {
+    intervalMs?: number;
+    timeoutMs?: number;
+    onUpdate?: (scan: QuestionScan) => void;
+    shouldStop?: () => boolean;
+  } = {}
+): Promise<QuestionScan> {
+  const intervalMs = options.intervalMs ?? SCAN_POLL_INTERVAL_MS;
+  const timeoutMs = options.timeoutMs ?? SCAN_POLL_TIMEOUT_MS;
+  const startedAt = Date.now();
+  let latest = await getScan(id);
+  options.onUpdate?.(latest);
+  while (isScanRunning(latest)) {
+    if (options.shouldStop?.()) return latest;
+    if (Date.now() - startedAt > timeoutMs) {
+      throw Object.assign(new Error("扫描处理时间过长，请稍后重新进入查看结果。"), {
+        code: "SCAN_POLL_TIMEOUT"
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    latest = await getScan(id);
+    options.onUpdate?.(latest);
+  }
+  return latest;
 }
 
 export function updateScanSelection(
@@ -526,38 +686,180 @@ export function analyzeScan(
   });
 }
 
+/** 候选操作统一返回「最新扫描体」：服务端返回的是候选对象，这里补一次读取。 */
+async function afterCandidateAction(scanId: number, request: Promise<unknown>) {
+  await request;
+  return getScan(scanId);
+}
+
 export function updateScanCandidate(
   id: number,
   candidateId: number,
-  patch: Record<string, unknown>
+  patch: Record<string, unknown> & { expectedVersion: number }
 ): Promise<QuestionScan> {
-  return api<QuestionScan>(`/questions/scans/${id}/candidates/${candidateId}`, {
-    method: "PATCH",
-    body: JSON.stringify(patch)
-  });
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates/${candidateId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    })
+  );
+}
+
+export function confirmScanCandidate(
+  id: number,
+  candidateId: number,
+  expectedVersion: number
+): Promise<QuestionScan> {
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates/${candidateId}/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ expectedVersion })
+    })
+  );
+}
+
+export function excludeScanCandidate(
+  id: number,
+  candidateId: number,
+  expectedVersion: number
+): Promise<QuestionScan> {
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates/${candidateId}/exclude`, {
+      method: "POST",
+      body: JSON.stringify({ expectedVersion })
+    })
+  );
+}
+
+export function restoreScanCandidate(
+  id: number,
+  candidateId: number,
+  expectedVersion: number
+): Promise<QuestionScan> {
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates/${candidateId}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ expectedVersion })
+    })
+  );
+}
+
+export function splitScanCandidate(
+  id: number,
+  candidateId: number,
+  expectedVersion: number,
+  regions: ScanRegion[]
+): Promise<QuestionScan> {
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates/${candidateId}/split`, {
+      method: "POST",
+      body: JSON.stringify({ expectedVersion, regions })
+    })
+  );
+}
+
+export function mergeScanCandidate(
+  id: number,
+  candidateId: number,
+  expectedVersion: number,
+  candidateIds: number[]
+): Promise<QuestionScan> {
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates/${candidateId}/merge`, {
+      method: "POST",
+      body: JSON.stringify({ expectedVersion, candidateIds })
+    })
+  );
+}
+
+export interface CreateManualCandidateInput {
+  text: string;
+  questionType?: QuestionType;
+  questionNo?: number;
+  studentAnswer?: string;
+  suggestedAnswer?: string;
+  parts?: Array<{
+    partNo?: number;
+    label?: string;
+    prompt: string;
+    studentAnswer: string;
+    suggestedAnswer: string;
+    answerType: AnswerType;
+  }>;
+  region?: ScanRegion;
+}
+
+export function createManualScanCandidate(
+  id: number,
+  body: CreateManualCandidateInput
+): Promise<QuestionScan> {
+  return afterCandidateAction(
+    id,
+    api(`/questions/scans/${id}/candidates`, {
+      method: "POST",
+      body: JSON.stringify(body)
+    })
+  );
+}
+
+/** 服务端可能在 202 / 200 中直接返回扫描体，也可能只返回 scanId，这里统一取扫描体。 */
+export async function resolveScanResponse(
+  payload: unknown
+): Promise<{ scan: QuestionScan | null; scanId: number | null }> {
+  const value = payload as Record<string, unknown> | null;
+  if (!value) return { scan: null, scanId: null };
+  const nested = value.scan as QuestionScan | undefined;
+  if (nested?.id) return { scan: nested, scanId: nested.id };
+  if (typeof value.id === "number" && "candidates" in value) {
+    return { scan: value as unknown as QuestionScan, scanId: value.id as number };
+  }
+  const scanId =
+    typeof value.scanId === "number"
+      ? value.scanId
+      : typeof value.id === "number"
+        ? (value.id as number)
+        : null;
+  return { scan: null, scanId };
 }
 
 export function importScan(
   id: number,
   body: {
     candidateIds: number[];
-    confirmIncomplete?: boolean;
+    expectedVersions: Record<string, number>;
     tags?: string[];
   }
 ): Promise<{
   scan: QuestionScan;
   successCount: number;
   failedCount: number;
+  batchId?: number;
+  replayed?: boolean;
   results: Array<{
     candidateId: number;
     status: "imported" | "already_imported" | "failed";
     questionId?: number;
+    errorCode?: string;
     tags: string[];
     error?: string;
   }>;
 }> {
   return api(`/questions/scans/${id}/import`, {
     method: "POST",
+    headers: { "Idempotency-Key": `scan-import-${id}-${createRequestKey()}` },
     body: JSON.stringify(body)
   });
+}
+
+function createRequestKey() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
