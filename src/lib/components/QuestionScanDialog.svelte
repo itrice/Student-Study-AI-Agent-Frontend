@@ -419,7 +419,7 @@
     });
     status = `扫描任务 #${created.scanId} 已创建，后台处理中…`;
     scanStage = created.status;
-    const result = await trackScan(created.scanId);
+    const result = await trackScan(created.scanId, created.statusUrl);
     if (!result || result.status === "failed" || result.status === "cancelled") {
       step = result ? "processing" : "upload";
       return;
@@ -459,43 +459,111 @@
     }
   }
 
-  /** 逐题分析：后端 analyze 为同步接口，按候选逐个提交，避免一次超时拖垮整批。 */
+  /**
+   * 逐题分析：后端 async 后返回 202 表示任务已创建，必须继续轮询到终态；
+   * 同步实现（200）直接拿结果。两种模式共用同一套轮询与进度展示。
+   */
   async function runAnalyze(scanId: number, ids: number[]) {
     if (!ids.length || analyzeBusy) return;
     analyzeBusy = true;
     error = "";
+    pollStopped = false;
     let succeeded = 0;
     let failed = 0;
+    let pendingUntracked = 0;
     try {
       for (let index = 0; index < ids.length; index += 1) {
+        const candidateId = ids[index];
         analyzeNote = `正在分析第 ${index + 1}/${ids.length} 题…`;
         await tick();
         try {
-          const result = await analyzeScan(scanId, [ids[index]]);
-          scan = result.scan;
-          if (result.failedCount) failed += 1;
-          else succeeded += 1;
+          const outcome = await analyzeScan(scanId, [candidateId]);
+          if (outcome.pending) {
+            // 202：任务已创建，不能判定失败，也不能提前结束加载。
+            scanPolling = true;
+            analyzeNote = `第 ${index + 1}/${ids.length} 题已提交，后台分析中…`;
+            const done = await waitForScan(scanId, {
+              statusUrl: outcome.statusUrl,
+              onUpdate: (next) => {
+                scan = next;
+                scanStage = next.stage || next.status;
+                scanPercent = next.progress?.percent ?? scanPercent;
+                const progress = next.progress;
+                const counter =
+                  progress?.current !== undefined && progress?.total !== undefined
+                    ? ` ${progress.current}/${progress.total}`
+                    : "";
+                analyzeNote = `第 ${index + 1}/${ids.length} 题分析中：${stageLabel(next.stage || next.status)}${counter}（${scanPercent}%）`;
+              },
+              shouldStop: () => pollStopped
+            });
+            scanPolling = false;
+            scan = done;
+            scanStage = done.stage || done.status;
+            scanPercent = done.progress?.percent ?? scanPercent;
+            if (done.status === "cancelled") {
+              pollNote = "";
+              status = "扫描任务已取消。";
+              break;
+            }
+            if (done.status === "failed") {
+              failed += 1;
+              error =
+                done.errorMessage ||
+                `第 ${index + 1} 题分析失败，可在候选详情里查看失败项后重试。`;
+              break;
+            }
+            if (done.status === "expired") {
+              failed += 1;
+              error = "这次扫描已过期，请重新上传图片。";
+              break;
+            }
+            const analyzed = done.candidates.find((item) => item.id === candidateId);
+            const state = analyzed ? analysisStatusOf(analyzed) : "pending";
+            if (state === "succeeded") succeeded += 1;
+            else if (state === "failed") failed += 1;
+            else pendingUntracked += 1;
+          } else {
+            scan = outcome.scan;
+            if (outcome.failedCount) failed += 1;
+            else succeeded += 1;
+          }
         } catch (cause) {
           failed += 1;
-          const failure = cause as { status?: number };
-          if (gatewayFailure(failure.status)) {
+          const failure = cause as { status?: number; code?: string };
+          if (failure.code === "SCAN_POLL_TIMEOUT") {
+            error = `第 ${index + 1} 题分析等待超时，后台可能仍在处理，可稍后在候选里刷新查看。`;
+          } else if (gatewayFailure(failure.status)) {
             error = `第 ${index + 1} 题分析超时（网关 ${failure.status}），可稍后在候选里单独重试。`;
           }
+        } finally {
+          scanPolling = false;
         }
         const current = scan?.candidates.find((item) => item.id === selectedCandidateId) || null;
         syncEditor(current);
+        if (pollStopped) break;
       }
       if (!selectedCandidateId) {
         const first = scan?.candidates[0] || null;
         selectedCandidateId = first?.id ?? null;
         syncEditor(first);
       }
-      status = failed
-        ? `分析完成：成功 ${succeeded} 道，失败 ${failed} 道。失败项可查看原因后修正或补录。`
-        : `分析完成，共 ${succeeded} 道候选题，请逐题核对后确认。`;
+      if (scan?.status !== "cancelled" && !pollStopped) {
+        if (pendingUntracked) {
+          status = `已提交 ${ids.length} 道分析，其中 ${pendingUntracked} 道仍在后台处理，可稍后刷新候选查看。`;
+        } else if (failed) {
+          status = `分析完成：成功 ${succeeded} 道，失败 ${failed} 道。失败项可查看原因后修正或补录。`;
+        } else {
+          status = `分析完成，共 ${succeeded} 道候选题，请逐题核对后确认。`;
+        }
+      }
+      if (pollStopped) {
+        pollNote = "已停止自动刷新，可重新打开候选查看最新结果。";
+      }
     } finally {
       analyzeNote = "";
       analyzeBusy = false;
+      scanPolling = false;
     }
   }
 
@@ -517,12 +585,13 @@
     }
   }
 
-  async function trackScan(scanId: number): Promise<QuestionScan | null> {
+  async function trackScan(scanId: number, statusUrl?: string): Promise<QuestionScan | null> {
     pollStopped = false;
     scanPolling = true;
     pollNote = "正在后台处理：OCR → 题目分组 → 候选生成";
     try {
       const result = await waitForScan(scanId, {
+        statusUrl,
         onUpdate: (next) => {
           scan = next;
           scanStage = next.stage || next.status;
@@ -1223,6 +1292,12 @@
               <button
                 type="button"
                 class="secondary-button compact"
+                disabled={cancelBusy}
+                onclick={cancelCurrentScan}
+              >{cancelBusy ? "取消中…" : "取消任务"}</button>
+              <button
+                type="button"
+                class="secondary-button compact"
                 onclick={() => {
                   pollStopped = true;
                   pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
@@ -1282,12 +1357,22 @@
           <div class="scan-progress" role="status">
             <span class="spinner" aria-hidden="true"></span>
             <div>
-              <strong>{pollNote || "正在后台处理扫描…"}</strong>
+              <strong>{pollNote || analyzeNote || "正在后台分析候选题…"}</strong>
               <p>
-                已完成 {scan.progress?.analyzed ?? scan.analyzedCount ?? 0} / {scan.progress?.total ?? scan.candidateCount ?? 0} 道
-                {#if scan.progress?.stage}· 阶段 {scan.progress.stage}{/if}
+                阶段 {stageLabel(scanStage || scan.stage)}
+                · 已完成 {scanPercent}%
+                {#if scan.progress?.current !== undefined && scan.progress?.total !== undefined}
+                  · {scan.progress.current}/{scan.progress.total}
+                {/if}
+                · 已分析 {scan.analyzedCount ?? 0} / {scan.candidateCount ?? 0} 道
               </p>
             </div>
+            <button
+              type="button"
+              class="secondary-button compact"
+              disabled={cancelBusy}
+              onclick={cancelCurrentScan}
+            >{cancelBusy ? "取消中…" : "取消任务"}</button>
             <button
               type="button"
               class="secondary-button compact"
@@ -1301,6 +1386,13 @@
 
         {#if scan.status === "failed" && scan.errorMessage}
           <p class="scan-error" role="alert">{scan.errorMessage}</p>
+        {/if}
+
+        {#if status && !scanProcessing}
+          <p class="scan-hint" role="status">{status}</p>
+        {/if}
+        {#if pollNote && !scanProcessing}
+          <p class="scan-hint" role="status">{pollNote}</p>
         {/if}
 
         <div class="candidate-toolbar">
