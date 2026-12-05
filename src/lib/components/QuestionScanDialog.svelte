@@ -1,26 +1,34 @@
 <script lang="ts">
   import { tick, onDestroy } from "svelte";
-  import QuestionBoxEditor from "./QuestionBoxEditor.svelte";
   import {
     ANSWER_TYPES,
     QUESTION_TYPES,
     analyzeScan,
-    confirmScanBoxes,
+    cancelScan,
+    confirmScanCandidate,
+    createManualScanCandidate,
+    createScan,
     deleteAttachment,
-    getOcrBoxes,
+    excludeScanCandidate,
+    getScan,
     importScan,
+    isScanRunning,
+    mergeScanCandidate,
+    restoreScanCandidate,
+    splitScanCandidate,
     updateScanCandidate,
     updateScanSelection,
     uploadQuestionImage,
+    waitForScan,
     type AnswerType,
-    type OcrQuestion,
-    type OcrResult,
     type QuestionAttachment,
     type QuestionScan,
     type QuestionSubject,
     type QuestionType,
     type ScanCandidate,
-    type ScanPart
+    type ScanFailure,
+    type ScanPart,
+    type ScanRegion
   } from "../question-bank";
   import { MAX_TAG_LENGTH, normalizeTagName, validateTagName } from "../question-tags";
 
@@ -31,17 +39,13 @@
 
   let { onclose, onimported }: Props = $props();
 
-  type Step = "subject" | "upload" | "boxes" | "candidates";
+  type Step = "subject" | "upload" | "processing" | "candidates";
 
   let step = $state<Step>("subject");
   let subject = $state<QuestionSubject | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
   let imageUrl = $state("");
   let attachment = $state<QuestionAttachment | null>(null);
-  let pendingFile = $state<File | null>(null);
-  let ocr = $state<OcrResult | null>(null);
-  let questions = $state<OcrQuestion[]>([]);
-  let selectedIds = $state<string[]>([]);
   let busy = $state(false);
   let status = $state("");
   let error = $state("");
@@ -50,17 +54,36 @@
   let busyTimer: number | undefined;
   let retryTimer: number | undefined;
   let scan = $state<QuestionScan | null>(null);
+  let scanStage = $state("");
+  let scanPercent = $state(0);
+  let cancelBusy = $state(false);
+  let analyzeNote = $state("");
   let selectedCandidateId = $state<number | null>(null);
   let selectionBusy = $state<string | null>(null);
   let analyzeBusy = $state(false);
   let importBusy = $state(false);
   let importTags = $state<string[]>([]);
   let importTagDraft = $state("");
-  let importConfirmIncomplete = $state(false);
   let importSummary = $state("");
   let importFailures = $state<
-    Array<{ candidateId: number; status: string; error?: string }>
+    Array<{ candidateId: number; status: string; error?: string; errorCode?: string }>
   >([]);
+  let scanPolling = $state(false);
+  let pollNote = $state("");
+  let pollStopped = false;
+  let confirmBusyId = $state(0);
+  let bulkConfirmBusy = $state(false);
+  let failureFocus = $state<ScanFailure | null>(null);
+  let mergeMode = $state(false);
+  let mergeIds = $state<number[]>([]);
+  let manualOpen = $state(false);
+  let manualText = $state("");
+  let manualAnswer = $state("");
+  let manualType = $state<QuestionType>("general");
+  let splitOpen = $state(false);
+  let splitRegions = $state<ScanRegion[]>([]);
+  let splitDraft = $state<ScanRegion | null>(null);
+  let splitBusy = $state(false);
 
   let candidateEdit = $state<{
     id: number;
@@ -85,28 +108,51 @@
   let selectedCount = $derived(
     scan?.candidates.filter((candidate) => candidate.selected).length || 0
   );
-  let selectedReadyCount = $derived(
+  let confirmedCount = $derived(
+    scan?.candidates.filter(
+      (candidate) => reviewStatusOf(candidate) === "confirmed" && !candidate.importedQuestionId
+    ).length || 0
+  );
+  let pendingConfirmCount = $derived(
     scan?.candidates.filter(
       (candidate) =>
-        candidate.selected &&
-        candidate.status === "ready" &&
-        candidate.analysisStage === "analyzed" &&
+        reviewStatusOf(candidate) === "pending" &&
+        analysisStatusOf(candidate) === "succeeded" &&
         !candidate.importedQuestionId
     ).length || 0
   );
+  let blockedTotal = $derived(
+    scan?.candidates.reduce(
+      (sum, candidate) => sum + (candidate.unresolvedBlockerCount ?? blockersOf(candidate).length),
+      0
+    ) || 0
+  );
+  let warnedTotal = $derived(
+    scan?.candidates.reduce(
+      (sum, candidate) => sum + (candidate.warningCount ?? warningsOf(candidate).length),
+      0
+    ) || 0
+  );
+  let importableCandidates = $derived(
+    (scan?.candidates || []).filter(
+      (candidate) =>
+        candidate.selected &&
+        canImportCandidate(candidate) &&
+        !candidate.importedQuestionId
+    )
+  );
+  let importableCount = $derived(importableCandidates.length);
   let discoveredSelected = $derived(
     scan?.candidates.filter(
       (candidate) =>
         candidate.selected &&
         candidate.status === "ready" &&
-        candidate.analysisStage === "discovered" &&
+        analysisStatusOf(candidate) !== "succeeded" &&
+        analysisStatusOf(candidate) !== "failed" &&
         !candidate.importedQuestionId
     ) || []
   );
-  let boxSelectedCount = $derived(selectedIds.length);
-  let canImportIncomplete = $derived(
-    (scan?.incompleteSelectedCount || 0) > 0 && !importConfirmIncomplete
-  );
+  let scanProcessing = $derived(scanPolling || isScanRunning(scan));
 
   const TYPE_LABELS = Object.fromEntries(
     QUESTION_TYPES.map((item) => [item.value, item.label])
@@ -116,21 +162,123 @@
     return value === "chinese" ? "语文" : value === "english" ? "英语" : "数学";
   }
 
+  function reviewStatusOf(candidate: ScanCandidate): "pending" | "confirmed" | "excluded" {
+    if (candidate.reviewStatus) return candidate.reviewStatus;
+    if (candidate.status === "excluded") return "excluded";
+    return candidate.selected ? "confirmed" : "pending";
+  }
+
+  function analysisStatusOf(
+    candidate: ScanCandidate
+  ): "pending" | "running" | "succeeded" | "failed" {
+    if (candidate.analysisStatus) return candidate.analysisStatus;
+    if (candidate.analysisStage === "analyzed") return "succeeded";
+    if (candidate.status === "failed") return "failed";
+    return "pending";
+  }
+
+  function blockersOf(candidate: ScanCandidate): ScanFailure[] {
+    return (candidate.failures || []).filter((failure) => failure.severity === "blocker");
+  }
+
+  function warningsOf(candidate: ScanCandidate): ScanFailure[] {
+    return (candidate.failures || []).filter((failure) => failure.severity === "warning");
+  }
+
+  function canConfirmCandidate(candidate: ScanCandidate) {
+    if (typeof candidate.canConfirm === "boolean") return candidate.canConfirm;
+    return (
+      reviewStatusOf(candidate) !== "excluded" &&
+      analysisStatusOf(candidate) === "succeeded" &&
+      !blockersOf(candidate).length &&
+      !candidate.importedQuestionId
+    );
+  }
+
+  function canImportCandidate(candidate: ScanCandidate) {
+    if (typeof candidate.canImport === "boolean") return candidate.canImport;
+    return (
+      canConfirmCandidate(candidate) &&
+      reviewStatusOf(candidate) === "confirmed" &&
+      candidate.completenessStatus !== "incomplete"
+    );
+  }
+
   function candidateStatus(candidate: ScanCandidate) {
-    if (candidate.status === "failed") return "识别失败";
-    if (candidate.status === "excluded") return "已排除";
     if (candidate.importedQuestionId) return "已导入";
-    if (candidate.completenessStatus === "incomplete") return "可能残缺";
-    if (candidate.completenessStatus === "unknown") return "待确认完整度";
-    return "内容完整";
+    if (reviewStatusOf(candidate) === "excluded") return "已排除";
+    if (analysisStatusOf(candidate) === "failed") return "识别失败";
+    if (analysisStatusOf(candidate) === "running") return "分析中";
+    if (analysisStatusOf(candidate) === "pending") return "待分析";
+    if (blockersOf(candidate).length) return `阻塞 ${blockersOf(candidate).length}`;
+    if (reviewStatusOf(candidate) === "confirmed") return "已确认";
+    return "待确认";
   }
 
   function statusTone(candidate: ScanCandidate) {
-    if (candidate.status === "failed") return "danger";
-    if (candidate.status === "excluded") return "muted";
     if (candidate.importedQuestionId) return "success";
-    if (candidate.completenessStatus === "incomplete") return "warn";
-    return "ok";
+    if (reviewStatusOf(candidate) === "excluded") return "muted";
+    if (analysisStatusOf(candidate) === "failed") return "danger";
+    if (blockersOf(candidate).length) return "danger";
+    if (analysisStatusOf(candidate) !== "succeeded") return "muted";
+    if (reviewStatusOf(candidate) === "confirmed") return "ok";
+    return "warn";
+  }
+
+  const FAILURE_CODE_LABELS: Record<string, string> = {
+    VERSION_CONFLICT: "版本冲突",
+    CANDIDATE_BLOCKED: "存在阻塞项",
+    CANDIDATE_NOT_CONFIRMED: "候选题未确认",
+    TAG_INVALID: "标签不合法",
+    ALREADY_IMPORTED: "已导入",
+    OCR_WRITING_UNDETECTED: "手写区域未完整识别"
+  };
+
+  function failureLabel(failure: ScanFailure) {
+    return FAILURE_CODE_LABELS[failure.code] || failure.message || failure.code;
+  }
+
+  function failureTargetLabel(failure: ScanFailure) {
+    const target = failure.target;
+    if (!target) return "";
+    if (target.partNo) return `小问 ${target.partNo}`;
+    const field = String(target.field || "");
+    const partMatch = field.match(/^parts\[(\d+)\]/);
+    if (partMatch) return `小问 ${Number(partMatch[1]) + 1}`;
+    const fieldLabels: Record<string, string> = {
+      text: "题干",
+      studentAnswer: "学生答案",
+      student_answer: "学生答案",
+      suggested_answer: "标准答案",
+      suggestedAnswer: "标准答案",
+      questionType: "题型",
+      region: "原图区域",
+      parts: "小问"
+    };
+    if (fieldLabels[field]) return fieldLabels[field];
+    if (field.startsWith("parts[")) return "小问";
+    if (target.scope === "candidate") return "整道候选题";
+    if (target.scope === "part") return "小问";
+    return "";
+  }
+
+  function focusFailure(failure: ScanFailure) {
+    failureFocus = failure;
+    const target = failure.target;
+    if (!target) return;
+    if (target.partNo) {
+      const node = document.querySelector<HTMLElement>(
+        `[data-scan-part="${target.partNo}"] textarea, [data-scan-part="${target.partNo}"] input`
+      );
+      node?.focus();
+      node?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    if (target.field) {
+      const node = document.querySelector<HTMLElement>(`[data-scan-field="${target.field}"]`);
+      node?.focus();
+      node?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
   }
 
   function revokeImage() {
@@ -180,10 +328,10 @@
     revokeImage();
     imageUrl = "";
     attachment = null;
-    ocr = null;
-    questions = [];
-    selectedIds = [];
-    pendingFile = null;
+    scan = null;
+    scanStage = "";
+    scanPercent = 0;
+    analyzeNote = "";
     step = "upload";
     error = "";
     status = "";
@@ -204,6 +352,26 @@
     fileInput?.click();
   }
 
+  function describeScanFailure(cause: unknown) {
+    const failure = cause as { status?: number; message?: string; code?: string };
+    if (failure.code === "SCAN_POLL_TIMEOUT") {
+      return "后台处理时间过长，已停止自动刷新。可以点“重新上传”换一张图，或稍后重新进入查看结果。";
+    }
+    if (failure.code === "MULTI_IMAGE_NOT_SUPPORTED") {
+      return "首期只支持单页单图，请只上传一张作业页照片。";
+    }
+    if (failure.code === "SCAN_IMAGE_ALREADY_BOUND") {
+      return "这张图片已经绑定过题目，扫描必须使用新上传的图片。";
+    }
+    if (failure.code === "IDEMPOTENCY_KEY_REQUIRED") {
+      return "扫描任务缺少幂等键，请重试；若持续出现属于前端缺陷。";
+    }
+    if (gatewayFailure(failure.status)) {
+      return `网关返回 ${failure.status}，服务端可能仍在处理，先不要重复点击。请稍后重试或重新上传。`;
+    }
+    return failure.message || "扫描处理失败，请重试或换一张图片。";
+  }
+
   async function handleFile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
@@ -218,154 +386,203 @@
       return;
     }
     resetToUpload(true);
-    pendingFile = file;
     revokeImage();
     imageUrl = URL.createObjectURL(file);
-    step = "boxes";
+    step = "processing";
     busy = true;
     error = "";
+    scanPercent = 0;
+    scanStage = "upload";
+    status = "正在上传图片…";
     startBusyClock();
-    status = "图片已加载，正在识别文字和题目边界…";
     try {
-      await uploadAndRecognize(file);
+      const uploaded = await uploadQuestionImage(file, "question");
+      attachment = uploaded;
+      await startScan(uploaded);
+    } catch (cause) {
+      error = describeScanFailure(cause);
+      step = "upload";
     } finally {
       busy = false;
       stopBusyClock();
     }
   }
 
-  async function uploadAndRecognize(file: File) {
+  async function startScan(uploaded: QuestionAttachment) {
     if (!subject) return;
-    let uploaded: QuestionAttachment | null = attachment;
-    try {
-      if (!uploaded) {
-        uploaded = await uploadQuestionImage(file, "question");
-        attachment = uploaded;
-      }
-      const result = await getOcrBoxes(uploaded.id, subject);
-      ocr = result;
-      questions = Array.isArray(result.questions) ? result.questions : [];
-      selectedIds = questions.map((question) => question.id);
-      status = questions.length
-        ? `识别完成：${questions.length} 道题，${result.blocks?.length || 0} 个文字块。拖动题框可调整范围。`
-        : "识别完成，但没有定位到完整题目。可调整后重新识别或换一张图片。";
-      if (!questions.length) {
-        error = "没有识别到题目，请换一张更清晰的作业页。";
-      }
-    } catch (cause) {
-      const failure = cause as { status?: number; message?: string; code?: string };
-      if (gatewayFailure(failure.status)) {
-        error = "OCR 请求超时，服务端可能仍在处理，请稍等后点“重新识别这张图”。";
-        startRetryCooldown(15);
-      } else {
-        error =
-          failure.code === "QUESTION_SUBJECT_OCR_UNAVAILABLE"
-            ? "当前学科暂未开放 OCR，请选择数学。"
-            : failure.message || "OCR 识别失败，请重试或换一张图片。";
-      }
-      status = "";
-      if (uploaded && !attachment) attachment = uploaded;
+    status = "正在创建扫描任务…";
+    scanStage = "queued";
+    const created = await createScan({
+      subject,
+      attachmentIds: [uploaded.id],
+      scanMode: "multi"
+    });
+    status = `扫描任务 #${created.scanId} 已创建，后台处理中…`;
+    scanStage = created.status;
+    const result = await trackScan(created.scanId);
+    if (!result || result.status === "failed" || result.status === "cancelled") {
+      step = result ? "processing" : "upload";
+      return;
     }
+    step = "candidates";
+    await prepareCandidates(result);
   }
 
-  async function retryRecognition() {
-    if (!pendingFile || busy || !subject || retryCountdown > 0) return;
-    busy = true;
-    error = "";
-    startBusyClock();
-    try {
-      await uploadAndRecognize(pendingFile);
-    } finally {
-      busy = false;
-      stopBusyClock();
-    }
-  }
-
-  function toggleBox(id: string) {
-    selectedIds = selectedIds.includes(id)
-      ? selectedIds.filter((value) => value !== id)
-      : [...selectedIds, id];
-  }
-
-  function updateRegion(id: string, region: OcrQuestion["region"]) {
-    questions = questions.map((question) =>
-      question.id === id ? { ...question, region } : question
+  /** 扫描完成后的默认动作：全选可选题 + 逐题分析，失败项留给用户处理。 */
+  async function prepareCandidates(current: QuestionScan) {
+    const selectable = current.candidates.filter(
+      (candidate) =>
+        reviewStatusOf(candidate) !== "excluded" && !candidate.importedQuestionId
     );
-  }
-
-  async function confirmBoxes() {
-    if (!attachment || !ocr || !subject || busy || retryCountdown > 0 || !selectedIds.length)
-      return;
-    const ordered = [...questions]
-      .filter((question) => selectedIds.includes(question.id))
-      .sort(
-        (left, right) =>
-          left.region.y - right.region.y || left.region.x - right.region.x
-      );
-    if (!ordered.length) {
-      error = "请至少选中一道题。";
+    if (!selectable.length) {
+      error = "没有生成候选题，可关闭后换一张更清晰的图片，或手工补录。";
       return;
     }
-    busy = true;
+    if (!current.selectedCount) {
+      try {
+        scan = await updateScanSelection(current.id, "select_all");
+      } catch {
+        /* 全选失败不阻断，用户仍可手动勾选 */
+      }
+    }
+    const latest = scan || current;
+    const targets = latest.candidates.filter(
+      (candidate) => candidate.selected && analysisStatusOf(candidate) === "pending"
+    );
+    if (targets.length) {
+      await runAnalyze(
+        latest.id,
+        targets.map((candidate) => candidate.id)
+      );
+    } else {
+      status = `扫描完成，共 ${latest.candidateCount} 道候选题，请逐题确认后导入。`;
+    }
+  }
+
+  /** 逐题分析：后端 analyze 为同步接口，按候选逐个提交，避免一次超时拖垮整批。 */
+  async function runAnalyze(scanId: number, ids: number[]) {
+    if (!ids.length || analyzeBusy) return;
+    analyzeBusy = true;
     error = "";
-    startBusyClock();
-    status = `正在分析 ${ordered.length} 个题框，未修改的题框会复用 OCR…`;
+    let succeeded = 0;
+    let failed = 0;
     try {
-      const result = await confirmScanBoxes(attachment.id, {
-        subject,
-        scanMode: "multi",
-        selections: ordered.map((question, index) => ({
-          groupId: String(question.id),
-          questionNo: question.questionNo || index + 1,
-          sourceBlockIds: question.sourceBlockIds,
-          region: question.region
-        })),
-        ocr: {
-          subject: ocr.subject,
-          provider: ocr.provider,
-          engine: ocr.engine,
-          model: ocr.model,
-          version: ocr.version,
-          width: ocr.width,
-          height: ocr.height,
-          processingTimeMs: ocr.processingTimeMs ?? null,
-          blocks: (ocr.blocks || []).map((block) => ({
-            id: String(block.id),
-            order: block.order,
-            text: block.text,
-            bbox: block.bbox,
-            confidence: block.confidence,
-            region: block.region
-          }))
+      for (let index = 0; index < ids.length; index += 1) {
+        analyzeNote = `正在分析第 ${index + 1}/${ids.length} 题…`;
+        await tick();
+        try {
+          const result = await analyzeScan(scanId, [ids[index]]);
+          scan = result.scan;
+          if (result.failedCount) failed += 1;
+          else succeeded += 1;
+        } catch (cause) {
+          failed += 1;
+          const failure = cause as { status?: number };
+          if (gatewayFailure(failure.status)) {
+            error = `第 ${index + 1} 题分析超时（网关 ${failure.status}），可稍后在候选里单独重试。`;
+          }
         }
-      });
-      scan = result.scan;
-      step = "candidates";
-      selectedCandidateId = result.scan.candidates[0]?.id ?? null;
-      status = result.failedCount
-        ? `分析完成：成功 ${result.analyzedCount} 道，失败 ${result.failedCount} 道。`
-        : `已分析 ${result.analyzedCount} 道题，请逐题核对后导入。`;
-      if (result.failedCount) {
-        error = "部分题框分析失败，请查看候选状态并继续处理。";
+        const current = scan?.candidates.find((item) => item.id === selectedCandidateId) || null;
+        syncEditor(current);
       }
-      syncEditor(result.scan.candidates[0] ?? null);
-      await tick();
-    } catch (cause) {
-      const failure = cause as { status?: number; message?: string; code?: string };
-      if (gatewayFailure(failure.status)) {
-        error =
-          `分析请求超过了网关等待时间（${failure.status}），服务端可能仍在处理，` +
-          "先不要重复点击。请等待倒计时结束后重试；仍超时的话，少勾几道题分次分析更稳。";
-        startRetryCooldown(20);
-        status = "分析超时，等待可重试。";
-      } else if (failure.code === "SCAN_IMAGE_ALREADY_BOUND") {
-        error = "这张图片已经绑定过题目，扫描必须使用新上传的图片。";
-      } else {
-        error = failure.message || "题框确认失败，请重试。";
+      if (!selectedCandidateId) {
+        const first = scan?.candidates[0] || null;
+        selectedCandidateId = first?.id ?? null;
+        syncEditor(first);
       }
+      status = failed
+        ? `分析完成：成功 ${succeeded} 道，失败 ${failed} 道。失败项可查看原因后修正或补录。`
+        : `分析完成，共 ${succeeded} 道候选题，请逐题核对后确认。`;
     } finally {
-      busy = false;
-      stopBusyClock();
+      analyzeNote = "";
+      analyzeBusy = false;
+    }
+  }
+
+  async function cancelCurrentScan() {
+    if (!scan || cancelBusy) return;
+    cancelBusy = true;
+    error = "";
+    try {
+      const latest = await cancelScan(scan.id);
+      scan = latest;
+      pollStopped = true;
+      pollNote = "扫描任务已取消。";
+      status = "扫描任务已取消，可重新上传图片开始新的扫描。";
+    } catch (cause) {
+      const failure = cause as { status?: number; message?: string };
+      error = failure.message || "取消扫描失败，请稍后重试。";
+    } finally {
+      cancelBusy = false;
+    }
+  }
+
+  async function trackScan(scanId: number): Promise<QuestionScan | null> {
+    pollStopped = false;
+    scanPolling = true;
+    pollNote = "正在后台处理：OCR → 题目分组 → 候选生成";
+    try {
+      const result = await waitForScan(scanId, {
+        onUpdate: (next) => {
+          scan = next;
+          scanStage = next.stage || next.status;
+          scanPercent = next.progress?.percent ?? 0;
+          if (next.status === "queued" || next.status === "processing") {
+            pollNote = `正在后台处理：${stageLabel(next.stage)}（${scanPercent}%）`;
+          }
+        },
+        shouldStop: () => pollStopped
+      });
+      scan = result;
+      scanStage = result.stage || result.status;
+      scanPercent = result.progress?.percent ?? 100;
+      if (result.status === "failed") {
+        error = result.errorMessage || "扫描失败，请换一张更清晰的图片或改用手动录入。";
+      } else if (result.status === "cancelled") {
+        pollNote = "";
+        status = "扫描任务已取消。";
+      } else if (result.status === "expired") {
+        pollNote = "";
+        error = "这次扫描已过期，请重新上传图片。";
+      } else if (result.status === "partial") {
+        pollNote = "";
+        status = `扫描完成（部分失败），共 ${result.candidateCount} 道候选题，请逐题检查失败原因。`;
+      } else {
+        pollNote = "";
+      }
+      return result;
+    } catch (cause) {
+      error = describeScanFailure(cause);
+      return null;
+    } finally {
+      scanPolling = false;
+    }
+  }
+
+  const STAGE_LABELS: Record<string, string> = {
+    queued: "排队中",
+    ocr: "文字识别",
+    grouping: "题目分组",
+    question_analysis: "题目分析",
+    evidence_validation: "证据校验",
+    content_validation: "内容校验",
+    complete: "已完成"
+  };
+
+  function stageLabel(value?: string) {
+    if (!value) return "处理中";
+    return STAGE_LABELS[value] || value;
+  }
+
+  async function refreshScanAfterConflict() {
+    if (!scan) return;
+    try {
+      scan = await getScan(scan.id);
+      const current =
+        scan.candidates.find((item) => item.id === selectedCandidateId) || null;
+      syncEditor(current);
+    } catch {
+      /* 忽略刷新失败，保留原有提示 */
     }
   }
 
@@ -397,6 +614,9 @@
     syncEditor(candidate);
     importSummary = "";
     importFailures = [];
+    failureFocus = null;
+    splitOpen = false;
+    splitRegions = [];
   }
 
   async function selectCandidate(candidate: ScanCandidate, next: boolean) {
@@ -491,12 +711,19 @@
         questionType: candidateEdit.questionType,
         studentAnswer: candidateEdit.studentAnswer,
         suggestedAnswer: candidateEdit.suggestedAnswer,
-        parts
+        parts,
+        expectedVersion: candidate.version ?? 0
       });
       syncEditor(scan.candidates.find((item) => item.id === candidate.id) || null);
-      status = "候选题目已更新。";
+      status = "候选题目已更新，确认状态已恢复为待确认，需要重新确认后才能导入。";
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "候选题目保存失败，请重试。";
+      const failure = cause as { status?: number; message?: string; code?: string };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "这道候选题已在其他地方被修改，已重新读取最新内容，请核对后再保存。";
+      } else {
+        error = failure.message || "候选题目保存失败，请重试。";
+      }
     } finally {
       busy = false;
     }
@@ -507,13 +734,237 @@
     busy = true;
     error = "";
     try {
-      scan = await updateScanCandidate(scan.id, candidate.id, {
-        excluded: candidate.status !== "excluded"
-      });
+      const version = candidate.version ?? 0;
+      const next =
+        reviewStatusOf(candidate) === "excluded"
+          ? await restoreScanCandidate(scan.id, candidate.id, version)
+          : await excludeScanCandidate(scan.id, candidate.id, version);
+      scan = next;
       const current = scan.candidates.find((item) => item.id === candidate.id) || null;
       if (selectedCandidateId === candidate.id) syncEditor(current);
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "更新候选状态失败。";
+      const failure = cause as { status?: number; message?: string; code?: string };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "候选题状态已变化，已重新读取最新内容。";
+      } else {
+        error = failure.message || "更新候选状态失败。";
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function confirmCandidate(candidate: ScanCandidate) {
+    if (!scan || confirmBusyId) return;
+    confirmBusyId = candidate.id;
+    error = "";
+    try {
+      scan = await confirmScanCandidate(scan.id, candidate.id, candidate.version ?? 0);
+      if (selectedCandidateId === candidate.id) {
+        syncEditor(scan.candidates.find((item) => item.id === candidate.id) || null);
+      }
+      status = "候选题已确认，可以导入。";
+    } catch (cause) {
+      const failure = cause as { status?: number; message?: string; code?: string };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "候选题已被修改，已重新读取最新内容，请重新确认。";
+      } else if (failure.code === "CANDIDATE_BLOCKED" || failure.status === 422) {
+        error = "这道候选题还有未解决的阻塞项，先处理阻塞项再确认。";
+      } else {
+        error = failure.message || "确认候选题失败，请重试。";
+      }
+    } finally {
+      confirmBusyId = 0;
+    }
+  }
+
+  async function confirmAllPending() {
+    if (!scan || bulkConfirmBusy) return;
+    const pending = scan.candidates.filter(
+      (candidate) =>
+        reviewStatusOf(candidate) === "pending" &&
+        canConfirmCandidate(candidate) &&
+        !candidate.importedQuestionId
+    );
+    if (!pending.length) {
+      error = "没有可确认的候选题；存在阻塞项的候选题需要先处理。";
+      return;
+    }
+    bulkConfirmBusy = true;
+    error = "";
+    let confirmed = 0;
+    let failed = 0;
+    try {
+      for (const candidate of pending) {
+        try {
+          scan = await confirmScanCandidate(scan.id, candidate.id, candidate.version ?? 0);
+          confirmed += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (selectedCandidateId) {
+        syncEditor(scan.candidates.find((item) => item.id === selectedCandidateId) || null);
+      }
+      status = failed
+        ? `已确认 ${confirmed} 道，${failed} 道失败（可能存在阻塞项或已被修改）。`
+        : `已确认 ${confirmed} 道候选题。`;
+    } finally {
+      bulkConfirmBusy = false;
+    }
+  }
+
+  function toggleMerge(candidate: ScanCandidate) {
+    mergeIds = mergeIds.includes(candidate.id)
+      ? mergeIds.filter((id) => id !== candidate.id)
+      : [...mergeIds, candidate.id];
+  }
+
+  async function mergeSelected() {
+    if (!scan || mergeIds.length < 2) {
+      error = "并题至少需要选择两道候选题。";
+      return;
+    }
+    const targets = scan.candidates.filter((candidate) => mergeIds.includes(candidate.id));
+    const primary = [...targets].sort((left, right) => left.candidateNo - right.candidateNo)[0];
+    const others = targets.filter((candidate) => candidate.id !== primary.id);
+    busy = true;
+    error = "";
+    try {
+      scan = await mergeScanCandidate(
+        scan.id,
+        primary.id,
+        primary.version ?? 0,
+        others.map((candidate) => candidate.id)
+      );
+      mergeIds = [];
+      mergeMode = false;
+      selectedCandidateId = primary.id;
+      syncEditor(scan.candidates.find((item) => item.id === primary.id) || null);
+      status = "并题完成，合并后的候选题需要重新确认。";
+    } catch (cause) {
+      const failure = cause as { status?: number; message?: string; code?: string };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "候选题已被修改，已重新读取最新内容，请重新选择并题。";
+      } else {
+        error = failure.message || "并题失败，请确认这两道题来自同一次扫描。";
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  function openSplit() {
+    if (!selectedCandidate) return;
+    splitOpen = true;
+    splitRegions = [];
+    splitDraft = null;
+    failureFocus = null;
+  }
+
+  function splitPointerDown(event: PointerEvent) {
+    if (!selectedCandidate) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    splitDraft = {
+      x: (event.clientX - box.left) / box.width,
+      y: (event.clientY - box.top) / box.height,
+      width: 0,
+      height: 0
+    };
+  }
+
+  function splitPointerMove(event: PointerEvent) {
+    if (!splitDraft) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const x = (event.clientX - box.left) / box.width;
+    const y = (event.clientY - box.top) / box.height;
+    splitDraft = {
+      x: Math.min(splitDraft.x, x),
+      y: Math.min(splitDraft.y, y),
+      width: Math.abs(x - splitDraft.x),
+      height: Math.abs(y - splitDraft.y)
+    };
+  }
+
+  function splitPointerUp() {
+    if (!splitDraft) return;
+    const draft = splitDraft;
+    splitDraft = null;
+    if (draft.width < 0.05 || draft.height < 0.03) return;
+    splitRegions = [...splitRegions, draft];
+  }
+
+  async function submitSplit() {
+    if (!scan || !selectedCandidate) return;
+    if (splitRegions.length < 2) {
+      error = "请至少框出两道子题的答题区域。";
+      return;
+    }
+    const base = selectedCandidate.region;
+    const absolute = splitRegions.map((region) => ({
+      x: base.x + region.x * base.width,
+      y: base.y + region.y * base.height,
+      width: region.width * base.width,
+      height: region.height * base.height
+    }));
+    splitBusy = true;
+    error = "";
+    try {
+      scan = await splitScanCandidate(
+        scan.id,
+        selectedCandidate.id,
+        selectedCandidate.version ?? 0,
+        absolute
+      );
+      splitOpen = false;
+      splitRegions = [];
+      selectedCandidateId = scan.candidates[0]?.id ?? null;
+      syncEditor(scan.candidates[0] ?? null);
+      status = "拆题完成，拆出的候选题需要逐题确认。";
+    } catch (cause) {
+      const failure = cause as { status?: number; message?: string; code?: string };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "候选题已被修改，已重新读取最新内容，请重新框选。";
+      } else {
+        error = failure.message || "拆题失败，请重试。";
+      }
+    } finally {
+      splitBusy = false;
+    }
+  }
+
+  async function submitManualCandidate() {
+    if (!scan) return;
+    const text = manualText.trim();
+    if (!text) {
+      error = "请填写题干后再保存。";
+      return;
+    }
+    busy = true;
+    error = "";
+    try {
+      scan = await createManualScanCandidate(scan.id, {
+        text,
+        questionType: manualType,
+        studentAnswer: manualAnswer,
+        suggestedAnswer: ""
+      });
+      manualOpen = false;
+      manualText = "";
+      manualAnswer = "";
+      const created = scan.candidates.at(-1) || null;
+      selectedCandidateId = created?.id ?? null;
+      syncEditor(created);
+      status = "已补录一道候选题，确认后才能导入。";
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : "手工补录失败，请重试。";
     } finally {
       busy = false;
     }
@@ -521,28 +972,11 @@
 
   async function analyzeSelected() {
     if (!scan || analyzeBusy || !discoveredSelected.length) return;
-    analyzeBusy = true;
-    error = "";
     importSummary = "";
-    try {
-      const result = await analyzeScan(
-        scan.id,
-        discoveredSelected.map((candidate) => candidate.id)
-      );
-      scan = result.scan;
-      if (result.failedCount) {
-        error = `逐题分析完成：成功 ${result.analyzedCount} 道，失败 ${result.failedCount} 道。失败的候选可继续调整或重新识别。`;
-      } else {
-        status = `逐题分析完成，共 ${result.analyzedCount} 道。`;
-      }
-      if (selectedCandidateId) {
-        syncEditor(scan.candidates.find((item) => item.id === selectedCandidateId) || null);
-      }
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : "逐题分析失败，请重试。";
-    } finally {
-      analyzeBusy = false;
-    }
+    await runAnalyze(
+      scan.id,
+      discoveredSelected.map((candidate) => candidate.id)
+    );
   }
 
   function addImportTag() {
@@ -574,22 +1008,20 @@
 
   async function importSelected() {
     if (!scan || importBusy) return;
-    const ids = scan.candidates
-      .filter(
-        (candidate) =>
-          candidate.selected &&
-          candidate.status === "ready" &&
-          candidate.analysisStage === "analyzed" &&
-          !candidate.importedQuestionId
-      )
-      .map((candidate) => candidate.id);
+    const targets = importableCandidates;
+    const ids = targets.map((candidate) => candidate.id);
     if (!ids.length) {
-      error = "请先选择要导入的候选题目。";
+      const unconfirmed = scan.candidates.filter(
+        (candidate) => reviewStatusOf(candidate) === "pending" && candidate.selected
+      ).length;
+      error = unconfirmed
+        ? "所选候选题还没有确认，先逐题确认后才能导入。"
+        : "没有可导入的候选题：请确认所选候选题，并处理其中的阻塞项。";
       return;
     }
-    if (canImportIncomplete) {
-      error = "有疑似残缺题目，请勾选“确认残缺题目仍要导入”后再继续。";
-      return;
+    const expectedVersions: Record<string, number> = {};
+    for (const candidate of targets) {
+      expectedVersions[String(candidate.id)] = candidate.version ?? 0;
     }
     importBusy = true;
     error = "";
@@ -598,7 +1030,7 @@
     try {
       const result = await importScan(scan.id, {
         candidateIds: ids,
-        confirmIncomplete: importConfirmIncomplete,
+        expectedVersions,
         tags: importTags
       });
       if (result.failedCount === 0) {
@@ -606,10 +1038,15 @@
         return;
       }
       scan = result.scan;
-      importSummary = `导入完成：成功 ${result.successCount} 道，失败 ${result.failedCount} 道。失败项保留在候选中。`;
-      importFailures = result.results.filter(
-        (item) => item.status === "failed"
-      ) as Array<{ candidateId: number; status: string; error?: string }>;
+      importSummary = `导入完成：成功 ${result.successCount} 道，失败 ${result.failedCount} 道。失败项保留在候选中，可修正后重新导入。`;
+      importFailures = result.results
+        .filter((item) => item.status === "failed")
+        .map((item) => ({
+          candidateId: item.candidateId,
+          status: item.status,
+          errorCode: item.errorCode,
+          error: item.error
+        }));
       const current =
         scan.candidates.find((item) => item.id === selectedCandidateId) ||
         scan.candidates.find((item) => !item.importedQuestionId) ||
@@ -617,11 +1054,48 @@
       selectedCandidateId = current?.id ?? null;
       syncEditor(current);
     } catch (cause) {
-      const failure = cause as { message?: string };
-      error = failure.message || "导入失败，请检查选择后重试。";
+      const failure = cause as { message?: string; code?: string; status?: number };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "候选题版本已变化（可能在其他页面修改过），已重新读取最新内容，请核对后重新导入。";
+      } else if (failure.code === "CANDIDATE_NOT_CONFIRMED") {
+        error = "还有候选题未确认，确认后才能导入。";
+      } else if (failure.code === "CANDIDATE_BLOCKED") {
+        error = "所选候选题存在未解决的阻塞项，先处理阻塞项再导入。";
+      } else {
+        error = failure.message || "导入失败，请检查选择后重试。";
+      }
     } finally {
       importBusy = false;
     }
+  }
+
+  /** 从候选的 OCR 证据块中汇总写作类型（印刷/手写）与置信度。 */
+  function candidateWritingInfo(candidate: ScanCandidate) {
+    const blocks = (candidate.sourceBlocks || []) as Array<{
+      writingType?: string;
+      writingTypeConfidence?: number | null;
+      segments?: unknown[];
+    }>;
+    const types = blocks
+      .map((block) => block.writingType)
+      .filter((value): value is string => Boolean(value) && value !== "unknown");
+    const handwritten = types.includes("handwritten") || types.includes("mixed");
+    const confidenceValues = blocks
+      .map((block) => block.writingTypeConfidence)
+      .filter((value): value is number => typeof value === "number");
+    return {
+      known: types.length > 0,
+      handwritten,
+      label: types.includes("handwritten")
+        ? "手写"
+        : types.includes("mixed")
+          ? "印刷 + 手写"
+          : types.includes("printed")
+            ? "印刷"
+            : "未判定",
+      confidence: confidenceValues.length ? Math.min(...confidenceValues) : null
+    };
   }
 
   function close() {
@@ -680,71 +1154,104 @@
         </button>
         {#if error}<p class="scan-error" role="alert">{error}</p>{/if}
         <p class="scan-footnote">图片只用于内部 OCR；题目文字和坐标会进入候选分析，不会直接创建正式题目。</p>
-      {:else if step === "boxes"}
+      {:else if step === "processing"}
         <div class="box-toolbar">
           <div>
-            <h3>题目框确认</h3>
+            <h3>后台正在识别这张作业页</h3>
             <p>
-              {status || "正在识别文字和题目边界…"}{#if busy && elapsedSeconds > 0}
+              {status || "正在上传图片…"}
+              {#if busy && elapsedSeconds > 0}
                 <span class="elapsed">已等待 {elapsedSeconds}s</span>
               {/if}
             </p>
           </div>
           <div class="box-toolbar-actions">
-            <span class="selected-count">已选 {boxSelectedCount} 道</span>
+            <button
+              type="button"
+              class="text-button"
+              disabled={!scan || cancelBusy || !scanProcessing}
+              onclick={cancelCurrentScan}
+            >{cancelBusy ? "取消中…" : "取消任务"}</button>
             <button
               type="button"
               class="secondary-button compact"
               disabled={busy}
               onclick={() => resetToUpload(true)}
-            >重新选择</button>
-            <button
-              type="button"
-              class="primary-button compact"
-              disabled={busy || !boxSelectedCount || retryCountdown > 0}
-              onclick={confirmBoxes}
-            >{busy
-                ? "处理中…"
-                : retryCountdown > 0
-                  ? `等待 ${retryCountdown}s`
-                  : "确认分析"}</button>
+            >换一张图</button>
           </div>
         </div>
 
-        {#if imageUrl}
-          <QuestionBoxEditor
-            imageUrl={imageUrl}
-            imageAlt="待识别作业页"
-            {questions}
-            selectedIds={selectedIds}
-            disabled={busy}
-            onregion={updateRegion}
-            ontoggle={toggleBox}
-          />
-        {/if}
-
-        {#if busy && !questions.length}
-          <div class="box-loading">
-            <span class="spinner" aria-hidden="true"></span>
-            <p>正在识别题目边界，请稍候…</p>
-            {#if elapsedSeconds > 0}
-              <p class="elapsed">已等待 {elapsedSeconds}s</p>
+        {#if scan}
+          <div class="scan-meta">
+            <div>
+              <span class="scan-chip">扫描 #{scan.id}</span>
+              <span class="scan-chip">阶段 {stageLabel(scanStage || scan.stage)}</span>
+              <span class="scan-chip">{scanPercent}%</span>
+              <span class="scan-chip" class:live={scan.status === "processing"}>
+                {scan.status === "queued"
+                  ? "排队中"
+                  : scan.status === "processing"
+                    ? "处理中"
+                    : scan.status === "cancelled"
+                      ? "已取消"
+                      : scan.status === "failed"
+                        ? "失败"
+                        : "已就绪"}
+              </span>
+            </div>
+            <span class="scan-expiry">
+              有效至 {new Date(scan.expiresAt).toLocaleString("zh-CN", {
+                month: "numeric",
+                day: "numeric",
+                hour: "2-digit",
+                minute: "2-digit"
+              })}
+            </span>
+          </div>
+          <div class="scan-progress" role="status">
+            {#if scanProcessing}<span class="spinner" aria-hidden="true"></span>{/if}
+            <div>
+              <strong>{pollNote || "正在后台处理扫描…"}</strong>
+              <p>
+                {stageLabel(scan.stage)} · 已完成 {scanPercent}%
+                {#if scan.progress?.current !== undefined && scan.progress?.total !== undefined}
+                  · {scan.progress.current}/{scan.progress.total}
+                {/if}
+              </p>
+            </div>
+            {#if scanProcessing}
+              <button
+                type="button"
+                class="secondary-button compact"
+                onclick={() => {
+                  pollStopped = true;
+                  pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
+                }}
+              >停止刷新</button>
             {/if}
           </div>
         {/if}
 
+        {#if imageUrl}
+          <div class="processing-preview">
+            <img src={imageUrl} alt="待识别作业页" />
+          </div>
+        {/if}
+
+        {#if analyzeBusy}
+          <p class="scan-hint">{analyzeNote || "正在逐题分析…"}</p>
+        {/if}
+
         {#if error}
           <p class="scan-error" role="alert">{error}</p>
-          {#if pendingFile}
-            <div class="error-actions">
-              <button
-                type="button"
-                class="secondary-button compact"
-                disabled={busy || retryCountdown > 0}
-                onclick={retryRecognition}
-              >{retryCountdown > 0 ? `等待 ${retryCountdown}s` : "重新识别这张图"}</button>
-            </div>
-          {/if}
+          <div class="error-actions">
+            <button
+              type="button"
+              class="secondary-button compact"
+              disabled={busy}
+              onclick={() => resetToUpload(true)}
+            >重新上传图片</button>
+          </div>
         {/if}
       {:else if step === "candidates" && scan}
         <div class="scan-meta">
@@ -752,7 +1259,14 @@
             <span class="scan-chip">扫描 #{scan.id}</span>
             <span class="scan-chip">学科 {subjectLabel(scan.subject)}</span>
             <span class="scan-chip">{scan.candidateCount} 道候选</span>
-            <span class="scan-chip">已选 {scan.selectedCount} 道</span>
+            <span class="scan-chip">已确认 {confirmedCount} 道</span>
+            <span class="scan-chip">可导入 {scan.importableCount ?? importableCount} 道</span>
+            {#if blockedTotal}
+              <span class="scan-chip danger">阻塞 {blockedTotal}</span>
+            {/if}
+            {#if warnedTotal}
+              <span class="scan-chip warn">提醒 {warnedTotal}</span>
+            {/if}
           </div>
           <span class="scan-expiry">
             有效至 {new Date(scan.expiresAt).toLocaleString("zh-CN", {
@@ -763,6 +1277,31 @@
             })}
           </span>
         </div>
+
+        {#if scanProcessing}
+          <div class="scan-progress" role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            <div>
+              <strong>{pollNote || "正在后台处理扫描…"}</strong>
+              <p>
+                已完成 {scan.progress?.analyzed ?? scan.analyzedCount ?? 0} / {scan.progress?.total ?? scan.candidateCount ?? 0} 道
+                {#if scan.progress?.stage}· 阶段 {scan.progress.stage}{/if}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="secondary-button compact"
+              onclick={() => {
+                pollStopped = true;
+                pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
+              }}
+            >停止刷新</button>
+          </div>
+        {/if}
+
+        {#if scan.status === "failed" && scan.errorMessage}
+          <p class="scan-error" role="alert">{scan.errorMessage}</p>
+        {/if}
 
         <div class="candidate-toolbar">
           <div class="candidate-bulk">
@@ -784,14 +1323,66 @@
               disabled={Boolean(selectionBusy)}
               onclick={() => bulkSelection("clear_all")}
             >取消全选</button>
+            <button
+              type="button"
+              class="text-button"
+              onclick={() => {
+                manualOpen = !manualOpen;
+                manualText = "";
+                manualAnswer = "";
+              }}
+            >{manualOpen ? "收起手工补录" : "手工补录漏题"}</button>
           </div>
-          <button
-            type="button"
-            class="secondary-button compact"
-            disabled={analyzeBusy || !discoveredSelected.length}
+          <div class="candidate-bulk">
+            <button
+              type="button"
+              class="secondary-button compact"
+              disabled={bulkConfirmBusy || !pendingConfirmCount || scanProcessing}
+              onclick={confirmAllPending}
+            >{bulkConfirmBusy ? "确认中…" : `确认全部待确认（${pendingConfirmCount}）`}</button>
+            <button
+              type="button"
+              class="secondary-button compact"
+              disabled={analyzeBusy || !discoveredSelected.length}
             onclick={analyzeSelected}
           >{analyzeBusy ? "分析中…" : `逐题分析${discoveredSelected.length ? `（${discoveredSelected.length}）` : ""}`}</button>
+          </div>
         </div>
+
+        {#if manualOpen}
+          <section class="manual-panel" aria-label="手工补录候选题">
+            <header>
+              <h4>手工补录漏题</h4>
+              <p>OCR 漏识别时直接补录，补录后同样需要确认才能导入。</p>
+            </header>
+            <label class="field">
+              <span>题干</span>
+              <textarea bind:value={manualText} rows="3" maxlength="5000"></textarea>
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>题型</span>
+                <select bind:value={manualType}>
+                  {#each QUESTION_TYPES as type}
+                    <option value={type.value}>{type.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="field">
+                <span>学生答案</span>
+                <input bind:value={manualAnswer} maxlength="2000" />
+              </label>
+            </div>
+            <div class="detail-actions">
+              <button
+                type="button"
+                class="primary-button compact"
+                disabled={busy || !manualText.trim()}
+                onclick={submitManualCandidate}
+              >{busy ? "保存中…" : "补录为候选题"}</button>
+            </div>
+          </section>
+        {/if}
 
         <div class="candidate-layout">
           <aside class="candidate-list" aria-label="候选题目列表">
@@ -802,14 +1393,24 @@
                 class:excluded={candidate.status === "excluded"}
               >
                 <label class="candidate-check" onpointerdown={(event) => event.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    checked={candidate.selected}
-                    disabled={candidate.status === "excluded" || Boolean(candidate.importedQuestionId) || Boolean(selectionBusy)}
-                    aria-label={`选择候选 ${candidate.candidateNo}`}
-                    onchange={(event) =>
-                      selectCandidate(candidate, (event.currentTarget as HTMLInputElement).checked)}
-                  />
+                  {#if mergeMode}
+                    <input
+                      type="checkbox"
+                      checked={mergeIds.includes(candidate.id)}
+                      disabled={Boolean(candidate.importedQuestionId)}
+                      aria-label={`选择候选 ${candidate.candidateNo} 参与并题`}
+                      onchange={() => toggleMerge(candidate)}
+                    />
+                  {:else}
+                    <input
+                      type="checkbox"
+                      checked={candidate.selected}
+                      disabled={reviewStatusOf(candidate) === "excluded" || Boolean(candidate.importedQuestionId) || Boolean(selectionBusy)}
+                      aria-label={`选择候选 ${candidate.candidateNo}`}
+                      onchange={(event) =>
+                        selectCandidate(candidate, (event.currentTarget as HTMLInputElement).checked)}
+                    />
+                  {/if}
                 </label>
                 <button
                   type="button"
@@ -833,6 +1434,12 @@
                       {TYPE_LABELS[candidate.questionType] || candidate.questionType}
                       {#if candidate.suspectedWrong}<span class="wrong-mark">疑似错题</span>{/if}
                       {#if candidate.importedQuestionId}<span>已导入 #{candidate.importedQuestionId}</span>{/if}
+                      {#if blockersOf(candidate).length}
+                        <span class="wrong-mark">阻塞 {blockersOf(candidate).length}</span>
+                      {/if}
+                      {#if warningsOf(candidate).length}
+                        <span class="warn-mark">提醒 {warningsOf(candidate).length}</span>
+                      {/if}
                     </span>
                   </span>
                 </button>
@@ -852,22 +1459,117 @@
                     {#if selectedCandidate.confidence !== null}
                       · 置信度 {Math.round((selectedCandidate.confidence || 0) * 100)}%
                     {/if}
+                    {#if typeof selectedCandidate.version === "number"}
+                      · v{selectedCandidate.version}
+                    {/if}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  class="text-button danger"
-                  disabled={busy || Boolean(selectedCandidate.importedQuestionId)}
-                  onclick={() => toggleExclude(selectedCandidate)}
-                >{selectedCandidate.status === "excluded" ? "恢复候选" : "排除候选"}</button>
+                <div class="detail-head-actions">
+                  <button
+                    type="button"
+                    class="text-button"
+                    onclick={() => {
+                      mergeMode = !mergeMode;
+                      mergeIds = [];
+                    }}
+                  >{mergeMode ? "退出并题" : "并题"}</button>
+                  <button
+                    type="button"
+                    class="text-button"
+                    disabled={busy || Boolean(selectedCandidate.importedQuestionId)}
+                    onclick={openSplit}
+                  >拆题</button>
+                  <button
+                    type="button"
+                    class="text-button danger"
+                    disabled={busy || Boolean(selectedCandidate.importedQuestionId)}
+                    onclick={() => toggleExclude(selectedCandidate)}
+                  >{reviewStatusOf(selectedCandidate) === "excluded" ? "恢复候选" : "排除候选"}</button>
+                </div>
               </div>
 
+              {#if mergeMode}
+                <div class="merge-bar">
+                  <span>已选 {mergeIds.length} 道候选题参与并题</span>
+                  <button
+                    type="button"
+                    class="primary-button compact"
+                    disabled={busy || mergeIds.length < 2}
+                    onclick={mergeSelected}
+                  >合并所选候选题</button>
+                </div>
+              {/if}
+
               {#if selectedCandidate.imageUrl}
-                <img
-                  class="candidate-preview"
-                  src={selectedCandidate.imageUrl}
-                  alt={`候选 ${selectedCandidate.candidateNo}`}
-                />
+                <div class="candidate-preview-wrap">
+                  <img
+                    class="candidate-preview"
+                    src={selectedCandidate.imageUrl}
+                    alt={`候选 ${selectedCandidate.candidateNo}`}
+                  />
+                  {#if failureFocus?.target?.region}
+                    <span
+                      class="failure-region"
+                      style={`left:${(failureFocus.target.region.x - selectedCandidate.region.x) / (selectedCandidate.region.width || 1) * 100}%;top:${(failureFocus.target.region.y - selectedCandidate.region.y) / (selectedCandidate.region.height || 1) * 100}%;width:${failureFocus.target.region.width / (selectedCandidate.region.width || 1) * 100}%;height:${failureFocus.target.region.height / (selectedCandidate.region.height || 1) * 100}%`}
+                    ></span>
+                  {/if}
+                </div>
+              {/if}
+
+              {#if splitOpen}
+                <section class="split-panel" aria-label="拆题框选">
+                  <header>
+                    <div>
+                      <h4>拆题：在下方候选图片上框出每道子题</h4>
+                      <p>已框 {splitRegions.length} 块，至少 2 块。框选后可逐块调整，确认后拆成独立候选题。</p>
+                    </div>
+                    <div class="split-actions">
+                      <button
+                        type="button"
+                        class="text-button"
+                        onclick={() => (splitRegions = splitRegions.slice(0, -1))}
+                        disabled={!splitRegions.length || splitBusy}
+                      >撤销上一块</button>
+                      <button
+                        type="button"
+                        class="secondary-button compact"
+                        onclick={() => {
+                          splitOpen = false;
+                          splitRegions = [];
+                        }}
+                      >取消</button>
+                      <button
+                        type="button"
+                        class="primary-button compact"
+                        disabled={splitBusy || splitRegions.length < 2}
+                        onclick={submitSplit}
+                      >{splitBusy ? "拆分中…" : "确认拆题"}</button>
+                    </div>
+                  </header>
+                  {#if selectedCandidate.imageUrl}
+                    <div
+                      class="split-stage"
+                      role="presentation"
+                      onpointerdown={splitPointerDown}
+                      onpointermove={splitPointerMove}
+                      onpointerup={splitPointerUp}
+                    >
+                      <img src={selectedCandidate.imageUrl} alt={`候选 ${selectedCandidate.candidateNo} 拆题区域`} />
+                      {#each splitRegions as region, index}
+                        <span
+                          class="split-box"
+                          style={`left:${region.x * 100}%;top:${region.y * 100}%;width:${region.width * 100}%;height:${region.height * 100}%`}
+                        >{index + 1}</span>
+                      {/each}
+                      {#if splitDraft}
+                        <span
+                          class="split-box draft"
+                          style={`left:${splitDraft.x * 100}%;top:${splitDraft.y * 100}%;width:${splitDraft.width * 100}%;height:${splitDraft.height * 100}%`}
+                        ></span>
+                      {/if}
+                    </div>
+                  {/if}
+                </section>
               {/if}
 
               {#if selectedCandidate.pendingReasons.length}
@@ -878,9 +1580,70 @@
                 </div>
               {/if}
 
+              {@const writing = candidateWritingInfo(selectedCandidate)}
+              <div class="ocr-signals-inline" aria-label="OCR 书写类型信号">
+                <span class={`signal-tag ${writing.handwritten ? "warn" : writing.known ? "ok" : ""}`}>
+                  书写类型：{writing.label}
+                  {#if writing.confidence !== null}
+                    · {Math.round(writing.confidence * 100)}%
+                  {/if}
+                </span>
+                {#if writing.handwritten}
+                  <span class="signal-warn">检测到手写内容，请确认手写答案没有被漏识别</span>
+                {/if}
+                {#if !writing.known}
+                  <span class="signal-meta">服务端未给出书写类型判定，按印刷+人工核对处理</span>
+                {/if}
+                {#if selectedCandidate.warningCount}
+                  <span class="signal-meta">提醒 {selectedCandidate.warningCount} 项</span>
+                {/if}
+                {#if selectedCandidate.unresolvedBlockerCount}
+                  <span class="signal-reason">阻塞 {selectedCandidate.unresolvedBlockerCount} 项</span>
+                {/if}
+              </div>
+
+              {#if selectedCandidate.recognitionError}
+                <p class="scan-error" role="alert">识别失败原因：{selectedCandidate.recognitionError}</p>
+              {/if}
+
+              {#if selectedCandidate.failures?.length}
+                <section class="failure-panel" aria-label="候选题失败项">
+                  <header>
+                    <h4>识别与校验问题</h4>
+                    <p>阻塞项必须处理后才能确认；提醒项可以确认后继续，但请人工核对。</p>
+                  </header>
+                  <ul>
+                    {#each selectedCandidate.failures as failure}
+                      <li class={`failure-item ${failure.severity}`}>
+                        <button type="button" class="failure-main" onclick={() => focusFailure(failure)}>
+                          <span class={`failure-severity ${failure.severity}`}>
+                            {failure.severity === "blocker" ? "阻塞" : "提醒"}
+                          </span>
+                          <strong>{failureLabel(failure)}</strong>
+                          {#if failureTargetLabel(failure)}
+                            <span class="failure-target">· {failureTargetLabel(failure)}</span>
+                          {/if}
+                          {#if failure.message && failure.message !== failureLabel(failure)}
+                            <span class="failure-message">{failure.message}</span>
+                          {/if}
+                          {#if failure.resolution}
+                            <span class="failure-resolution">处理建议：{failure.resolution}</span>
+                          {/if}
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                </section>
+              {/if}
+
               <label class="field">
                 <span>题干</span>
-                <textarea bind:value={candidateEdit.text} rows="4" maxlength="5000"></textarea>
+                <textarea
+                  data-scan-field="text"
+                  bind:value={candidateEdit.text}
+                  rows="4"
+                  maxlength="5000"
+                ></textarea>
               </label>
 
               <div class="field-row">
@@ -894,20 +1657,30 @@
                 </label>
                 <label class="field">
                   <span>学生答案</span>
-                  <textarea bind:value={candidateEdit.studentAnswer} rows="2" maxlength="2000"></textarea>
+                  <textarea
+                    data-scan-field="studentAnswer"
+                    bind:value={candidateEdit.studentAnswer}
+                    rows="2"
+                    maxlength="2000"
+                  ></textarea>
                 </label>
               </div>
 
               <label class="field">
                 <span>标准答案</span>
-                <textarea bind:value={candidateEdit.suggestedAnswer} rows="2" maxlength="2000"></textarea>
+                <textarea
+                  data-scan-field="suggestedAnswer"
+                  bind:value={candidateEdit.suggestedAnswer}
+                  rows="2"
+                  maxlength="2000"
+                ></textarea>
               </label>
 
               <section class="detail-parts">
                 <header>
                   <div>
                     <h4>小问</h4>
-                    <p>逐题分析后可直接修正，保存会标记为用户已修改。</p>
+                    <p>逐题分析后可直接修正，保存会标记为用户已修改并回到待确认。</p>
                   </div>
                   <button
                     type="button"
@@ -917,7 +1690,7 @@
                   >添加小问</button>
                 </header>
                 {#each candidateEdit.parts as part, index (part.key)}
-                  <article class="candidate-part">
+                  <article class="candidate-part" data-scan-part={index + 1}>
                     <div class="candidate-part-head">
                       <strong>小问 {index + 1}</strong>
                       <button
@@ -966,7 +1739,27 @@
                   disabled={busy}
                   onclick={saveCandidate}
                 >{busy ? "保存中…" : "保存候选修改"}</button>
+                <button
+                  type="button"
+                  class="primary-button compact"
+                  disabled={
+                    confirmBusyId === selectedCandidate.id ||
+                    !canConfirmCandidate(selectedCandidate) ||
+                    reviewStatusOf(selectedCandidate) === "confirmed" ||
+                    Boolean(selectedCandidate.importedQuestionId)
+                  }
+                  onclick={() => confirmCandidate(selectedCandidate)}
+                >{confirmBusyId === selectedCandidate.id
+                    ? "确认中…"
+                    : reviewStatusOf(selectedCandidate) === "confirmed"
+                      ? "已确认"
+                      : blockersOf(selectedCandidate).length
+                        ? "存在阻塞项，无法确认"
+                        : "确认这道候选题"}</button>
               </div>
+              {#if reviewStatusOf(selectedCandidate) !== "confirmed" && !blockersOf(selectedCandidate).length}
+                <p class="confirm-hint">修改题干或小问后需要重新确认；未确认的候选题不能导入。</p>
+              {/if}
             {:else}
               <div class="candidate-empty">在左侧选择一道候选查看详情。</div>
             {/if}
@@ -979,7 +1772,13 @@
             {#if importFailures.length}
               <ul>
                 {#each importFailures as failure}
-                  <li>候选 #{failure.candidateId}：{failure.error || "导入失败"}</li>
+                  <li>
+                    候选 #{failure.candidateId}：
+                    {failure.errorCode
+                      ? FAILURE_CODE_LABELS[failure.errorCode] || failure.errorCode
+                      : failure.error || "导入失败"}
+                    {#if failure.error && failure.errorCode}（{failure.error}）{/if}
+                  </li>
                 {/each}
               </ul>
             {/if}
@@ -1013,11 +1812,11 @@
             disabled={importBusy || importTags.length >= 5}
             onkeydown={handleImportTagKeydown}
           />
-          {#if scan.incompleteSelectedCount > 0}
-            <label class="incomplete-confirm">
-              <input type="checkbox" bind:checked={importConfirmIncomplete} />
-              确认残缺题目仍要导入（{scan.incompleteSelectedCount} 道）
-            </label>
+          {#if pendingConfirmCount > 0}
+            <span class="import-hint">还有 {pendingConfirmCount} 道待确认，确认后才能导入。</span>
+          {/if}
+          {#if blockedTotal > 0}
+            <span class="import-hint danger">有 {blockedTotal} 个阻塞项未处理。</span>
           {/if}
         </div>
         <div class="import-actions">
@@ -1025,9 +1824,9 @@
           <button
             type="button"
             class="primary-button compact"
-            disabled={importBusy || !selectedReadyCount || !scan.canImport || canImportIncomplete}
+            disabled={importBusy || !importableCount || scanProcessing}
             onclick={importSelected}
-          >{importBusy ? "导入中…" : `导入已选题（${selectedReadyCount}）`}</button>
+          >{importBusy ? "导入中…" : `导入已确认（${importableCount}）`}</button>
         </div>
       </footer>
     {/if}
@@ -1780,18 +2579,6 @@
     font-size: 0.72rem;
   }
 
-  .incomplete-confirm {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: #a06a14;
-    font-size: 0.7rem;
-  }
-
-  .incomplete-confirm input {
-    accent-color: var(--notice);
-  }
-
   .import-actions {
     display: flex;
     flex: none;
@@ -1888,5 +2675,306 @@
     .import-actions {
       justify-content: flex-end;
     }
+  }
+
+  .ocr-signals-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    font-size: 0.76rem;
+  }
+
+  .processing-preview {
+    display: flex;
+    justify-content: center;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--paper-deep);
+  }
+
+  .processing-preview img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    max-height: 46dvh;
+    object-fit: contain;
+  }
+
+  .scan-hint {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 0.76rem;
+  }
+
+  .scan-chip.live {
+    color: var(--math-ink);
+    background: var(--math-pale);
+  }
+
+  .signal-tag {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+  }
+
+  .signal-tag.ok {
+    color: var(--ink-soft);
+    background: var(--line);
+  }
+
+  .signal-tag.warn {
+    color: var(--danger, #b4341f);
+    background: #fdece6;
+  }
+
+  .signal-meta,
+  .signal-reason {
+    color: var(--ink-soft);
+    font-size: 0.72rem;
+  }
+
+  .signal-warn {
+    flex-basis: 100%;
+    color: var(--danger, #b4341f);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .scan-progress {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--math-pale);
+  }
+
+  .scan-progress p {
+    margin: 2px 0 0;
+    color: var(--ink-soft);
+    font-size: 0.76rem;
+  }
+
+  .scan-chip.danger {
+    color: #b4341f;
+    background: #fdece6;
+  }
+
+  .scan-chip.warn {
+    color: #8a5a06;
+    background: #fdf3df;
+  }
+
+  .warn-mark {
+    color: #8a5a06;
+  }
+
+  .detail-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .merge-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px dashed var(--math-ink);
+    border-radius: var(--radius-sm);
+    background: var(--math-pale);
+    font-size: 0.78rem;
+  }
+
+  .candidate-preview-wrap {
+    position: relative;
+  }
+
+  .failure-region {
+    position: absolute;
+    border: 2px solid #d95c3d;
+    border-radius: 4px;
+    background: rgba(217, 92, 61, 0.12);
+    pointer-events: none;
+  }
+
+  .failure-panel {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+  }
+
+  .failure-panel header h4 {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+
+  .failure-panel header p {
+    margin: 3px 0 8px;
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+  }
+
+  .failure-panel ul {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    gap: 6px;
+    list-style: none;
+  }
+
+  .failure-main {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: inherit;
+    font-size: 0.76rem;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .failure-item.blocker .failure-main {
+    border-color: #e4b6a8;
+    background: #fdf6f3;
+  }
+
+  .failure-severity {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+  }
+
+  .failure-severity.blocker {
+    color: #fff;
+    background: #b4341f;
+  }
+
+  .failure-severity.warning {
+    color: #7a5207;
+    background: #fbe7b8;
+  }
+
+  .failure-target {
+    color: var(--ink-soft);
+  }
+
+  .failure-message,
+  .failure-resolution {
+    flex-basis: 100%;
+    color: var(--ink-soft);
+    font-size: 0.72rem;
+  }
+
+  .split-panel {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    background: var(--card);
+  }
+
+  .split-panel header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .split-panel header h4 {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+
+  .split-panel header p {
+    margin: 3px 0 0;
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+  }
+
+  .split-actions {
+    display: flex;
+    gap: 6px;
+  }
+
+  .split-stage {
+    position: relative;
+    touch-action: none;
+    user-select: none;
+    cursor: crosshair;
+  }
+
+  .split-stage img {
+    width: 100%;
+    border-radius: var(--radius-sm);
+  }
+
+  .split-box {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    border: 2px solid #2f7a5c;
+    border-radius: 4px;
+    background: rgba(47, 122, 92, 0.12);
+    color: #2f7a5c;
+    font-size: 0.72rem;
+    font-weight: 700;
+    pointer-events: none;
+  }
+
+  .split-box.draft {
+    border-style: dashed;
+    background: rgba(47, 122, 92, 0.06);
+  }
+
+  .manual-panel {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--bg-soft, #faf7f2);
+  }
+
+  .manual-panel header h4 {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+
+  .manual-panel header p {
+    margin: 3px 0 0;
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+  }
+
+  .confirm-hint {
+    margin: 6px 0 0;
+    color: var(--ink-soft);
+    font-size: 0.72rem;
+  }
+
+  .import-hint {
+    color: var(--ink-soft);
+    font-size: 0.72rem;
+  }
+
+  .import-hint.danger {
+    color: #b4341f;
   }
 </style>
