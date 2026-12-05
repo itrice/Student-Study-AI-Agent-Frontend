@@ -1196,7 +1196,7 @@
             disabled={
               busy ||
               pagesByStatus[reviewStatus].total === 0 ||
-              (reviewStatus === "active" && plan.activeReviewCount === 0)
+              (reviewStatus === "active" && plan.dueReviewCount === 0)
             }
             onclick={() => startDictation("review", { dueOnly: true })}
           >
