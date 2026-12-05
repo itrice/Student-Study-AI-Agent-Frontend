@@ -1365,14 +1365,6 @@
                       disabled={cancelBusy}
                       onclick={cancelCurrentScan}
                     >{cancelBusy ? "取消中…" : "取消任务"}</button>
-                    <button
-                      type="button"
-                      class="overlay-button ghost"
-                      onclick={() => {
-                        pollStopped = true;
-                        pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
-                      }}
-                    >停止刷新</button>
                   </div>
                 {/if}
               </div>
@@ -1448,14 +1440,6 @@
               disabled={cancelBusy}
               onclick={cancelCurrentScan}
             >{cancelBusy ? "取消中…" : "取消任务"}</button>
-            <button
-              type="button"
-              class="secondary-button compact"
-              onclick={() => {
-                pollStopped = true;
-                pollNote = "已停止自动刷新，可稍后重新打开查看结果。";
-              }}
-            >停止刷新</button>
           </div>
         {/if}
 
@@ -3090,11 +3074,6 @@
     font-size: 0.74rem;
     font-weight: 600;
     cursor: pointer;
-  }
-
-  .overlay-button.ghost {
-    background: transparent;
-    border-color: rgba(255, 255, 255, 0.38);
   }
 
   .processing-placeholder {
