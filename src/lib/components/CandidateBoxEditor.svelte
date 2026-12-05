@@ -208,7 +208,7 @@
       >
         <label
           class="box-marker"
-          style:top={item.region.y < 0.045 ? "4px" : "-22px"}
+          class:beside={item.region.x + item.region.width < 0.9}
           onpointerdown={(event) => event.stopPropagation()}
         >
           <input
@@ -320,8 +320,8 @@
 
   .box-marker {
     position: absolute;
-    top: -22px;
-    left: -1px;
+    right: 2px;
+    bottom: 2px;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -335,6 +335,13 @@
     line-height: 1.3;
     white-space: nowrap;
     cursor: pointer;
+  }
+
+  /* 右侧有余量时把勾选框放到题框右外侧，完全不压题干 */
+  .box-marker.beside {
+    right: auto;
+    bottom: 0;
+    left: calc(100% + 4px);
   }
 
   .box-marker input {
