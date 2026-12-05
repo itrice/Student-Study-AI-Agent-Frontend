@@ -716,7 +716,9 @@
         subject: "english",
         status,
         scope: "textbook",
-        includeUnstarted: "true",
+        // 只有提交过听写或复习结果的词才算“已学”；
+        // 仅导入词书、只出现在今日新词的词不进入复习已学。
+        learned: "true",
         page: String(requestedPage),
         pageSize: String(pageSize)
       });
