@@ -153,9 +153,6 @@
 <div class="box-stage" bind:this={stageEl}>
   <div class="box-image-wrap">
     <img src={imageUrl} alt={imageAlt} />
-    {#if focusedId === null}
-      <div class="dim" aria-hidden="true"></div>
-    {/if}
     {#each ordered as item, index (item.id)}
       {@const focused = focusedId === item.id}
       <div
@@ -182,7 +179,7 @@
           }
         }}
       >
-        <span class="box-marker">
+        <span class="box-marker" style:top={item.region.y < 0.045 ? "4px" : "-20px"}>
           <span class="box-index">{item.label}</span>
           {#if item.selected}<span class="box-flag">已选</span>{/if}
         </span>
@@ -234,31 +231,25 @@
     object-fit: contain;
   }
 
-  .dim {
-    position: absolute;
-    inset: 0;
-    background: rgba(17, 24, 39, 0.22);
-    pointer-events: none;
-  }
-
   .question-box {
     position: absolute;
-    border: 3px dashed rgba(239, 123, 104, 0.75);
-    border-radius: 8px;
+    border: 2px dashed rgba(239, 123, 104, 0.85);
+    border-radius: 6px;
     cursor: pointer;
     outline: none;
+    /* 只用描边标记范围，不填充底色，避免盖住题目内容 */
     background: transparent;
-    transition: background 120ms ease, border-color 120ms ease;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
   }
 
   .question-box.selected {
-    border-style: solid;
-    border-color: #ef7b68;
-    background: rgba(239, 123, 104, 0.14);
+    border: 3px solid #e2563f;
+    /* 外发光画在框外，不压住框内文字 */
+    box-shadow: 0 0 0 2px rgba(226, 86, 63, 0.22);
   }
 
   .question-box.muted {
-    border-color: rgba(148, 163, 184, 0.8);
+    border-color: rgba(148, 163, 184, 0.9);
   }
 
   .question-box.danger {
@@ -273,27 +264,29 @@
   .question-box.focused {
     z-index: 2;
     border-style: solid;
-    border-color: #ef7b68;
+    border-color: #e2563f;
     box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.7),
-      0 0 0 100vmax rgba(17, 24, 39, 0.18);
+      0 0 0 1px rgba(255, 255, 255, 0.85),
+      0 0 0 3px rgba(226, 86, 63, 0.35);
     cursor: move;
   }
 
   .box-marker {
     position: absolute;
-    top: 4px;
-    left: 4px;
+    top: -20px;
+    left: 0;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 6px;
+    padding: 1px 6px;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.82);
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
     color: #1d2a24;
     font-size: 0.72rem;
     font-weight: 800;
-    line-height: 1.2;
+    line-height: 1.3;
+    white-space: nowrap;
     pointer-events: none;
   }
 
