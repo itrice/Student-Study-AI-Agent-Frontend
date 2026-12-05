@@ -138,12 +138,7 @@
   function end() {
     const current = drag;
     drag = null;
-    if (!current) return;
-    if (!current.moved) {
-      const item = items.find((entry) => entry.id === current.id);
-      if (item && !item.disabled) ontoggle(current.id);
-      return;
-    }
+    if (!current || !current.moved) return;
     const latest = items.find((entry) => entry.id === current.id);
     if (latest) oncommit(current.id, latest.region);
   }
@@ -197,18 +192,11 @@
         tabindex="0"
         aria-pressed={item.selected}
         aria-label={`${item.label}${item.selected ? "（已选）" : "（未选）"}`}
-        title="点击选中/取消，拖动可调整题框范围"
+        title="拖动可调整题框范围，勾选右下角复选框选择题目"
         onpointerdown={(event) => start(event, item, "move")}
-        onkeydown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            if (!item.disabled) ontoggle(item.id);
-          }
-        }}
       >
         <label
           class="box-marker"
-          class:beside={item.region.x + item.region.width < 0.9}
           onpointerdown={(event) => event.stopPropagation()}
         >
           <input
@@ -282,7 +270,7 @@
     position: absolute;
     border: 2px solid rgba(226, 86, 63, 0.6);
     border-radius: 6px;
-    cursor: pointer;
+    cursor: move;
     outline: none;
     /* 只用描边标记范围，不填充底色，避免盖住题目内容 */
     background: transparent;
@@ -335,13 +323,6 @@
     line-height: 1.3;
     white-space: nowrap;
     cursor: pointer;
-  }
-
-  /* 右侧有余量时把勾选框放到题框右外侧，完全不压题干 */
-  .box-marker.beside {
-    right: auto;
-    bottom: 0;
-    left: calc(100% + 4px);
   }
 
   .box-marker input {
