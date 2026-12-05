@@ -161,6 +161,7 @@
   function buildBoxItems(): CandidateBoxItem[] {
     return (scan?.candidates || []).map((candidate) => ({
       id: candidate.id,
+      no: candidate.candidateNo,
       label: `第 ${candidate.candidateNo} 题`,
       text: candidate.text,
       region: candidate.region,

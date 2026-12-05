@@ -3,6 +3,7 @@
 
   export interface CandidateBoxItem {
     id: number;
+    no?: number;
     label: string;
     text?: string;
     region: ScanRegion;
@@ -153,6 +154,32 @@
 <div class="box-stage" bind:this={stageEl}>
   <div class="box-image-wrap">
     <img src={imageUrl} alt={imageAlt} />
+    <!-- 灰色遮罩覆盖全图，已选题框处挖空，凸显选中的题 -->
+    <svg class="dim-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <mask id="candidate-box-dim-mask">
+          <rect x="0" y="0" width="100" height="100" fill="white" />
+          {#each items.filter((item) => item.selected) as item, index (item.id)}
+            <rect
+              x={item.region.x * 100}
+              y={item.region.y * 100}
+              width={item.region.width * 100}
+              height={item.region.height * 100}
+              fill="black"
+              rx="0.6"
+            />
+          {/each}
+        </mask>
+      </defs>
+      <rect
+        x="0"
+        y="0"
+        width="100"
+        height="100"
+        fill="rgba(17, 24, 39, 0.34)"
+        mask="url(#candidate-box-dim-mask)"
+      />
+    </svg>
     {#each ordered as item, index (item.id)}
       {@const focused = focusedId === item.id}
       <div
@@ -179,10 +206,22 @@
           }
         }}
       >
-        <span class="box-marker" style:top={item.region.y < 0.045 ? "4px" : "-20px"}>
-          <span class="box-index">{item.label}</span>
-          {#if item.selected}<span class="box-flag">已选</span>{/if}
-        </span>
+        <label
+          class="box-marker"
+          style:top={item.region.y < 0.045 ? "4px" : "-22px"}
+          onpointerdown={(event) => event.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            checked={item.selected}
+            disabled={item.disabled}
+            aria-label={`选择${item.label}`}
+            onchange={() => {
+              if (!item.disabled) ontoggle(item.id);
+            }}
+          />
+          <span class="box-index">{item.no ?? index + 1}</span>
+        </label>
         {#if focused && !item.disabled}
           {#each ["nw", "ne", "sw", "se"] as handle}
             <button
@@ -231,9 +270,17 @@
     object-fit: contain;
   }
 
+  .dim-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
   .question-box {
     position: absolute;
-    border: 2px dashed rgba(239, 123, 104, 0.85);
+    border: 2px solid rgba(226, 86, 63, 0.6);
     border-radius: 6px;
     cursor: pointer;
     outline: none;
@@ -245,7 +292,7 @@
   .question-box.selected {
     border: 3px solid #e2563f;
     /* 外发光画在框外，不压住框内文字 */
-    box-shadow: 0 0 0 2px rgba(226, 86, 63, 0.22);
+    box-shadow: 0 0 0 2px rgba(226, 86, 63, 0.25);
   }
 
   .question-box.muted {
@@ -273,25 +320,28 @@
 
   .box-marker {
     position: absolute;
-    top: -20px;
-    left: 0;
+    top: -22px;
+    left: -1px;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 6px;
+    padding: 1px 6px 1px 3px;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.92);
+    background: rgba(255, 255, 255, 0.94);
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
     color: #1d2a24;
-    font-size: 0.72rem;
+    font-size: 0.74rem;
     font-weight: 800;
     line-height: 1.3;
     white-space: nowrap;
-    pointer-events: none;
+    cursor: pointer;
   }
 
-  .box-flag {
-    color: #b23b2c;
+  .box-marker input {
+    width: 15px;
+    height: 15px;
+    accent-color: #e2563f;
+    cursor: pointer;
   }
 
   .box-handle {
