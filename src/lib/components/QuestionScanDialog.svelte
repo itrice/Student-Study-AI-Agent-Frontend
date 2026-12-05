@@ -31,6 +31,7 @@
     type ScanRegion
   } from "../question-bank";
   import { MAX_TAG_LENGTH, normalizeTagName, validateTagName } from "../question-tags";
+  import CandidateBoxEditor, { type CandidateBoxItem } from "./CandidateBoxEditor.svelte";
 
   interface Props {
     onclose: () => void;
@@ -153,6 +154,76 @@
     ) || []
   );
   let scanProcessing = $derived(scanPolling || isScanRunning(scan));
+  let selectMode = $state<"box" | "list">("box");
+  let regionBusyId = $state(0);
+  let pageImageUrl = $derived(scan?.images?.[0]?.url || imageUrl || "");
+
+  function buildBoxItems(): CandidateBoxItem[] {
+    return (scan?.candidates || []).map((candidate) => ({
+      id: candidate.id,
+      label: `第 ${candidate.candidateNo} 题`,
+      text: candidate.text,
+      region: candidate.region,
+      selected: candidate.selected,
+      tone:
+        reviewStatusOf(candidate) === "excluded"
+          ? "muted"
+          : analysisStatusOf(candidate) === "failed"
+            ? "danger"
+            : blockersOf(candidate).length
+              ? "warn"
+              : "ok",
+      disabled:
+        reviewStatusOf(candidate) === "excluded" || Boolean(candidate.importedQuestionId)
+    }));
+  }
+
+  let boxItems = $derived(buildBoxItems());
+
+  function handleBoxRegion(id: number, region: ScanRegion) {
+    if (!scan) return;
+    scan = {
+      ...scan,
+      candidates: scan.candidates.map((candidate) =>
+        candidate.id === id ? { ...candidate, region } : candidate
+      )
+    };
+  }
+
+  function handleBoxToggle(id: number) {
+    const candidate = scan?.candidates.find((item) => item.id === id);
+    if (!candidate || selectionBusy) return;
+    if (reviewStatusOf(candidate) === "excluded" || candidate.importedQuestionId) return;
+    if (selectMode === "box") openCandidate(candidate);
+    void selectCandidate(candidate, !candidate.selected);
+  }
+
+  async function commitBoxRegion(id: number, region: ScanRegion) {
+    if (!scan || regionBusyId) return;
+    const candidate = scan.candidates.find((item) => item.id === id);
+    if (!candidate || typeof candidate.version !== "number") return;
+    regionBusyId = id;
+    error = "";
+    try {
+      scan = await updateScanCandidate(scan.id, id, {
+        region,
+        expectedVersion: candidate.version
+      });
+      const updated = scan.candidates.find((item) => item.id === id) || null;
+      if (selectedCandidateId === id) syncEditor(updated);
+      status = `已调整第 ${candidate.candidateNo} 题的题框范围，建议重新分析这道题。`;
+    } catch (cause) {
+      const failure = cause as { status?: number; code?: string; message?: string };
+      if (failure.status === 409 || failure.code === "VERSION_CONFLICT") {
+        await refreshScanAfterConflict();
+        error = "题框版本已更新，已重新读取最新候选，请重新调整范围。";
+      } else {
+        error = failure.message || "保存题框范围失败，请重试。";
+      }
+    } finally {
+      regionBusyId = 0;
+    }
+  }
 
   const TYPE_LABELS = Object.fromEntries(
     QUESTION_TYPES.map((item) => [item.value, item.label])
@@ -1476,7 +1547,55 @@
           </section>
         {/if}
 
-        <div class="candidate-layout">
+        <div class="select-mode-bar">
+          <span>选题方式</span>
+          <div class="select-mode-group" role="group" aria-label="选题方式">
+            <button
+              type="button"
+              class:active={selectMode === "box"}
+              onclick={() => (selectMode = "box")}
+            >框选题</button>
+            <button
+              type="button"
+              class:active={selectMode === "list"}
+              onclick={() => (selectMode = "list")}
+            >列表选题</button>
+          </div>
+          <span class="select-mode-tip">
+            {selectMode === "box"
+              ? "点击题框选中或取消，拖动题框与四角可调整范围"
+              : "勾选列表左侧方框选择题目"}
+          </span>
+        </div>
+
+        {#if selectMode === "box"}
+          <section class="box-select" aria-label="框选题范围">
+            {#if pageImageUrl}
+              <CandidateBoxEditor
+                imageUrl={pageImageUrl}
+                imageAlt="作业页原图"
+                items={boxItems}
+                disabled={Boolean(selectionBusy) || Boolean(regionBusyId) || scanProcessing}
+                onregion={handleBoxRegion}
+                oncommit={commitBoxRegion}
+                ontoggle={handleBoxToggle}
+                onfocusitem={(id) => {
+                  const target = scan?.candidates.find((candidate) => candidate.id === id);
+                  if (target) openCandidate(target);
+                }}
+              />
+            {:else}
+              <p class="scan-hint">这次扫描没有原图，请切换到列表选题。</p>
+            {/if}
+            <p class="box-hint">
+              已选 {selectedCount} / {scan.candidateCount} 道；只有选中的题会进入分析、确认与导入。
+              {#if regionBusyId}正在保存题框范围…{/if}
+            </p>
+          </section>
+        {/if}
+
+        <div class="candidate-layout" class:box-mode={selectMode === "box"}>
+          {#if selectMode === "list"}
           <aside class="candidate-list" aria-label="候选题目列表">
             {#each scan.candidates as candidate (candidate.id)}
               <article
@@ -1540,6 +1659,7 @@
               <div class="candidate-empty">没有生成候选题，可关闭后换一张更清晰的图片。</div>
             {/each}
           </aside>
+          {/if}
 
           <section class="candidate-detail" aria-label="候选详情">
             {#if selectedCandidate && candidateEdit}
@@ -2284,6 +2404,55 @@
     min-height: 0;
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
     gap: 12px;
+  }
+
+  .candidate-layout.box-mode {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .select-mode-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+  }
+
+  .select-mode-group {
+    display: inline-flex;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+  }
+
+  .select-mode-group button {
+    padding: 3px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  .select-mode-group button.active {
+    background: var(--ink);
+    color: #fff;
+  }
+
+  .select-mode-tip {
+    font-size: 0.78rem;
+  }
+
+  .box-select {
+    margin-bottom: 10px;
+  }
+
+  .box-hint {
+    margin: 6px 2px 0;
+    color: var(--ink-soft);
+    font-size: 0.78rem;
   }
 
   .candidate-list {
