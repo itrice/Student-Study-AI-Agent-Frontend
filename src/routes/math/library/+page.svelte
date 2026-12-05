@@ -104,9 +104,10 @@
     loadError = "";
     try {
       const params = new URLSearchParams();
+      params.set("subject", "math");
       if (category === "mistake") params.set("category", "mistake");
       if (tagFilter) params.set("tag", tagFilter);
-      const suffix = params.size ? `?${params.toString()}` : "";
+      const suffix = `?${params.toString()}`;
       const data = await api<QuestionList>(`/questions${suffix}`);
       questions = data.questions;
       page = 1;
@@ -138,7 +139,7 @@
     tagLoading = true;
     tagError = "";
     try {
-      const data = await listQuestionTags(tagQuery, 50);
+      const data = await listQuestionTags("math", tagQuery, 50);
       tagOptions = data.tags;
       tagTotal = data.total;
     } catch (cause) {
@@ -465,6 +466,7 @@
   {#if editingTags && selected}
     <QuestionTagEditor
       questionId={selected.id}
+      subject="math"
       initialTags={selected.tags || []}
       onsave={handleTagsSaved}
       onclose={() => (editingTags = false)}

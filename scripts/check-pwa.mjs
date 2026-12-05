@@ -45,6 +45,7 @@ for (const asset of [
   "build/math/review.html",
   "build/math/library.html",
   "build/english.html",
+  "build/parent.html",
   "build/manifest.webmanifest",
   "build/service-worker.js",
   "build/favicon.svg"

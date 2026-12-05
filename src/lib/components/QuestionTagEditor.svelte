@@ -7,17 +7,19 @@
     listQuestionTags,
     setQuestionTags,
     validateTagName,
+    type QuestionSubject,
     type TagSummary
   } from "../question-tags";
 
   interface Props {
     questionId: number;
+    subject: QuestionSubject;
     initialTags: string[];
     onsave: (tags: string[]) => void;
     onclose: () => void;
   }
 
-  let { questionId, initialTags, onsave, onclose }: Props = $props();
+  let { questionId, subject, initialTags, onsave, onclose }: Props = $props();
 
   let tags = $state<string[]>(untrack(() => [...initialTags]));
   let draft = $state("");
@@ -38,7 +40,7 @@
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const data = await listQuestionTags(value, 8, controller.signal);
+        const data = await listQuestionTags(subject, value, 8, controller.signal);
         suggestions = data.tags.filter((tag) => !isDuplicateTag(tags, tag.name));
       } catch {
         suggestions = [];

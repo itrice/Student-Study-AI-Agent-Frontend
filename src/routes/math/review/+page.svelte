@@ -95,7 +95,7 @@
     loading = true;
     loadError = "";
     try {
-      const data = await api<ReviewQueue>("/review/queue?limit=20");
+      const data = await api<ReviewQueue>("/review/queue?subject=math&limit=20");
       queue = data.items;
       index = 0;
       question = null;

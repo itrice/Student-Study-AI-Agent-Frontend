@@ -1,5 +1,7 @@
 import { api } from "./api";
 
+export type QuestionSubject = "math" | "chinese" | "english";
+
 export interface TagSummary {
   name: string;
   questionCount: number;
@@ -40,11 +42,13 @@ export function isDuplicateTag(tags: string[], candidate: string) {
 }
 
 export function listQuestionTags(
+  subject: QuestionSubject,
   query = "",
   limit = 20,
   signal?: AbortSignal
 ): Promise<TagList> {
   const params = new URLSearchParams();
+  params.set("subject", subject);
   const trimmed = normalizeTagName(query);
   if (trimmed) params.set("query", trimmed);
   params.set("limit", String(limit));
