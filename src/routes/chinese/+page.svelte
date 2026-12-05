@@ -89,6 +89,7 @@
     answer: string;
     detail: string;
     meaning: string;
+    dueAt?: string | null;
   }
 
   interface GradingItem extends DictationItem {
@@ -835,7 +836,7 @@
     }
   }
 
-  async function startDictation(source: "new" | "review") {
+  async function startDictation(source: "new" | "review", options: { dueOnly?: boolean } = {}) {
     if (busy || !plan) return;
     busy = true;
     actionMessage = "";
@@ -850,13 +851,25 @@
       const data = await api<{ items: DictationItem[] }>(
         `/vocab/dictation?${params.toString()}`
       );
-      if (!data.items.length) {
+      let items = data.items;
+      if (source === "review" && options.dueOnly && reviewStatus === "active") {
+        const now = Date.now();
+        items = items.filter((item) => {
+          if (!item.dueAt) return true;
+          return new Date(item.dueAt).getTime() <= now;
+        });
+        if (!items.length) {
+          actionMessage = "今天没有到期的复习内容，可以点“提前复习全部”。";
+          return;
+        }
+      }
+      if (!items.length) {
         actionMessage =
           source === "new" ? "今天没有安排新字词。" : "暂无需要复习的字词。";
         return;
       }
       dictationSource = source;
-      grading = data.items.map((item) => ({ ...item, correct: null }));
+      grading = items.map((item) => ({ ...item, correct: null }));
       gradingIndex = 0;
       resultMessage = "";
       cancelPlayback();
@@ -1184,10 +1197,18 @@
               pagesByStatus[reviewStatus].total === 0 ||
               (reviewStatus === "active" && plan.activeReviewCount === 0)
             }
-            onclick={() => startDictation("review")}
+            onclick={() => startDictation("review", { dueOnly: true })}
           >
-            开始复习
+            开始复习{reviewStatus === "active" ? `（到期 ${plan.dueReviewCount}）` : ""}
           </button>
+          {#if reviewStatus === "active" && plan.activeReviewCount > plan.dueReviewCount}
+            <button
+              class="secondary-button compact-action"
+              type="button"
+              disabled={busy}
+              onclick={() => startDictation("review")}
+            >提前复习全部</button>
+          {/if}
         </div>
         {#if currentItems.length}
           <div class="word-grid review-word-grid">
