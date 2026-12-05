@@ -154,7 +154,13 @@
     ) || []
   );
   let scanProcessing = $derived(scanPolling || isScanRunning(scan));
+  // 第 1 步勾选的题目：只要选中且未导入，就参与题框确认
+  let regionsTargets = $derived(
+    scan?.candidates.filter((candidate) => candidate.selected && !candidate.importedQuestionId) || []
+  );
   let selectMode = $state<"box" | "list">("box");
+  // 候选题有两个阶段：先只确认题框边界，确认后才进入题目内容分析
+  let candidatePhase = $state<"regions" | "analysis">("regions");
   let regionBusyId = $state(0);
   let pageImageUrl = $derived(scan?.images?.[0]?.url || imageUrl || "");
 
@@ -405,6 +411,7 @@
     scanPercent = 0;
     analyzeNote = "";
     step = "upload";
+    candidatePhase = "regions";
     error = "";
     status = "";
   }
@@ -517,18 +524,9 @@
         /* 全选失败不阻断，用户仍可手动勾选 */
       }
     }
-    const latest = scan || current;
-    const targets = latest.candidates.filter(
-      (candidate) => candidate.selected && analysisStatusOf(candidate) === "pending"
-    );
-    if (targets.length) {
-      await runAnalyze(
-        latest.id,
-        targets.map((candidate) => candidate.id)
-      );
-    } else {
-      status = `扫描完成，共 ${latest.candidateCount} 道候选题，请逐题确认后导入。`;
-    }
+    // 第一步只确认题框边界，题目内容分析由用户确认后触发
+    candidatePhase = "regions";
+    status = `已识别出 ${current.candidateCount} 道题，先确认或调整题框，确认后再分析题干与答案。`;
   }
 
   /**
@@ -621,6 +619,7 @@
         syncEditor(first);
       }
       if (scan?.status !== "cancelled" && !pollStopped) {
+        candidatePhase = "analysis";
         if (pendingUntracked) {
           status = `已提交 ${ids.length} 道分析，其中 ${pendingUntracked} 道仍在后台处理，可稍后刷新候选查看。`;
         } else if (failed) {
@@ -1120,6 +1119,21 @@
     );
   }
 
+  /** 第一步确认题框后，才进入第二步的题目内容分析。 */
+  async function confirmRegionsAndAnalyze() {
+    if (!scan) return;
+    const ids = (discoveredSelected.length ? discoveredSelected : regionsTargets).map(
+      (candidate) => candidate.id
+    );
+    if (!ids.length) {
+      error = "请先勾选需要录入的题目。";
+      return;
+    }
+    error = "";
+    importSummary = "";
+    await runAnalyze(scan.id, ids);
+  }
+
   function addImportTag() {
     const value = importTagDraft;
     const problem = validateTagName(value);
@@ -1406,12 +1420,19 @@
             <span class="scan-chip">扫描 #{scan.id}</span>
             <span class="scan-chip">学科 {subjectLabel(scan.subject)}</span>
             <span class="scan-chip">{scan.candidateCount} 道候选</span>
-            <span class="scan-chip">已确认 {confirmedCount} 道</span>
-            <span class="scan-chip">可导入 {scan.importableCount ?? importableCount} 道</span>
-            {#if blockedTotal}
+            <span class="scan-chip">
+              {candidatePhase === "regions" ? "第 1 步 · 确认题框" : "第 2 步 · 核对题干"}
+            </span>
+            {#if candidatePhase === "regions"}
+              <span class="scan-chip">已选 {selectedCount} 道</span>
+            {:else}
+              <span class="scan-chip">已确认 {confirmedCount} 道</span>
+              <span class="scan-chip">可导入 {scan.importableCount ?? importableCount} 道</span>
+            {/if}
+            {#if candidatePhase === "analysis" && blockedTotal}
               <span class="scan-chip danger">阻塞 {blockedTotal}</span>
             {/if}
-            {#if warnedTotal}
+            {#if candidatePhase === "analysis" && warnedTotal}
               <span class="scan-chip warn">提醒 {warnedTotal}</span>
             {/if}
           </div>
@@ -1468,49 +1489,70 @@
         {/if}
 
         <div class="candidate-toolbar">
-          <div class="candidate-bulk">
-            <button
-              type="button"
-              class="text-button"
-              disabled={Boolean(selectionBusy)}
-              onclick={() => bulkSelection("select_all")}
-            >全选完整题</button>
-            <button
-              type="button"
-              class="text-button"
-              disabled={Boolean(selectionBusy)}
-              onclick={() => bulkSelection("select_wrong")}
-            >全部疑似错题</button>
-            <button
-              type="button"
-              class="text-button"
-              disabled={Boolean(selectionBusy)}
-              onclick={() => bulkSelection("clear_all")}
-            >取消全选</button>
-            <button
-              type="button"
-              class="text-button"
-              onclick={() => {
-                manualOpen = !manualOpen;
-                manualText = "";
-                manualAnswer = "";
-              }}
-            >{manualOpen ? "收起手工补录" : "手工补录漏题"}</button>
-          </div>
-          <div class="candidate-bulk">
-            <button
-              type="button"
-              class="secondary-button compact"
-              disabled={bulkConfirmBusy || !pendingConfirmCount || scanProcessing}
-              onclick={confirmAllPending}
-            >{bulkConfirmBusy ? "确认中…" : `确认全部待确认（${pendingConfirmCount}）`}</button>
-            <button
-              type="button"
-              class="secondary-button compact"
-              disabled={analyzeBusy || !discoveredSelected.length}
-            onclick={analyzeSelected}
-          >{analyzeBusy ? "分析中…" : `逐题分析${discoveredSelected.length ? `（${discoveredSelected.length}）` : ""}`}</button>
-          </div>
+          {#if candidatePhase === "regions"}
+            <div class="candidate-bulk">
+              <button
+                type="button"
+                class="text-button"
+                disabled={Boolean(selectionBusy)}
+                onclick={() => bulkSelection("select_all")}
+              >全选完整题</button>
+              <button
+                type="button"
+                class="text-button"
+                disabled={Boolean(selectionBusy)}
+                onclick={() => bulkSelection("select_wrong")}
+              >全部疑似错题</button>
+              <button
+                type="button"
+                class="text-button"
+                disabled={Boolean(selectionBusy)}
+                onclick={() => bulkSelection("clear_all")}
+              >取消全选</button>
+              <button
+                type="button"
+                class="text-button"
+                onclick={() => {
+                  manualOpen = !manualOpen;
+                  manualText = "";
+                  manualAnswer = "";
+                }}
+              >{manualOpen ? "收起手工补录" : "手工补录漏题"}</button>
+            </div>
+            <div class="candidate-bulk">
+              <button
+                type="button"
+                class="primary-button compact"
+                disabled={analyzeBusy || !regionsTargets.length || scanProcessing}
+                onclick={confirmRegionsAndAnalyze}
+              >{analyzeBusy
+                  ? "分析中…"
+                  : `确认题框并分析题目${regionsTargets.length ? `（${regionsTargets.length}）` : ""}`}</button>
+            </div>
+          {:else}
+            <div class="candidate-bulk">
+              <button
+                type="button"
+                class="text-button"
+                disabled={analyzeBusy}
+                onclick={() => (candidatePhase = "regions")}
+              >返回调整题框</button>
+              <button
+                type="button"
+                class="text-button"
+                disabled={analyzeBusy || !discoveredSelected.length}
+                onclick={analyzeSelected}
+              >{analyzeBusy ? "分析中…" : `重新分析题目${discoveredSelected.length ? `（${discoveredSelected.length}）` : ""}`}</button>
+            </div>
+            <div class="candidate-bulk">
+              <button
+                type="button"
+                class="secondary-button compact"
+                disabled={bulkConfirmBusy || !pendingConfirmCount || scanProcessing}
+                onclick={confirmAllPending}
+              >{bulkConfirmBusy ? "确认中…" : `确认全部待确认（${pendingConfirmCount}）`}</button>
+            </div>
+          {/if}
         </div>
 
         {#if manualOpen}
@@ -1548,55 +1590,61 @@
           </section>
         {/if}
 
-        <div class="select-mode-bar">
-          <span>选题方式</span>
-          <div class="select-mode-group" role="group" aria-label="选题方式">
-            <button
-              type="button"
-              class:active={selectMode === "box"}
-              onclick={() => (selectMode = "box")}
-            >框选题</button>
-            <button
-              type="button"
-              class:active={selectMode === "list"}
-              onclick={() => (selectMode = "list")}
-            >列表选题</button>
+        {#if candidatePhase === "regions"}
+          <div class="select-mode-bar">
+            <span>选题方式</span>
+            <div class="select-mode-group" role="group" aria-label="选题方式">
+              <button
+                type="button"
+                class:active={selectMode === "box"}
+                onclick={() => (selectMode = "box")}
+              >框选题</button>
+              <button
+                type="button"
+                class:active={selectMode === "list"}
+                onclick={() => (selectMode = "list")}
+              >列表选题</button>
+            </div>
+            <span class="select-mode-tip">
+              {selectMode === "box"
+                ? "勾选题框右下角复选框选中，拖动题框与四角可调整范围"
+                : "勾选列表左侧方框选择题目"}
+            </span>
           </div>
-          <span class="select-mode-tip">
-            {selectMode === "box"
-              ? "勾选题框右下角复选框选中，拖动题框与四角可调整范围"
-              : "勾选列表左侧方框选择题目"}
-          </span>
-        </div>
 
-        {#if selectMode === "box"}
-          <section class="box-select" aria-label="框选题范围">
-            {#if pageImageUrl}
-              <CandidateBoxEditor
-                imageUrl={pageImageUrl}
-                imageAlt="作业页原图"
-                items={boxItems}
-                disabled={Boolean(selectionBusy) || Boolean(regionBusyId) || scanProcessing}
-                onregion={handleBoxRegion}
-                oncommit={commitBoxRegion}
-                ontoggle={handleBoxToggle}
-                onfocusitem={(id) => {
-                  const target = scan?.candidates.find((candidate) => candidate.id === id);
-                  if (target) openCandidate(target);
-                }}
-              />
-            {:else}
-              <p class="scan-hint">这次扫描没有原图，请切换到列表选题。</p>
-            {/if}
-            <p class="box-hint">
-              已选 {selectedCount} / {scan.candidateCount} 道；只有选中的题会进入分析、确认与导入。
-              {#if regionBusyId}正在保存题框范围…{/if}
-            </p>
-          </section>
+          {#if selectMode === "box"}
+            <section class="box-select" aria-label="确认题框范围">
+              {#if pageImageUrl}
+                <CandidateBoxEditor
+                  imageUrl={pageImageUrl}
+                  imageAlt="作业页原图"
+                  items={boxItems}
+                  disabled={Boolean(selectionBusy) || Boolean(regionBusyId) || scanProcessing}
+                  onregion={handleBoxRegion}
+                  oncommit={commitBoxRegion}
+                  ontoggle={handleBoxToggle}
+                  onfocusitem={(id) => {
+                    const target = scan?.candidates.find((candidate) => candidate.id === id);
+                    if (target) openCandidate(target);
+                  }}
+                />
+              {:else}
+                <p class="scan-hint">这次扫描没有原图，请切换到列表选题。</p>
+              {/if}
+              <p class="box-hint">
+                已选 {selectedCount} / {scan.candidateCount} 道；确认题框后才会分析题干与答案。
+                {#if regionBusyId}正在保存题框范围…{/if}
+              </p>
+            </section>
+          {/if}
         {/if}
 
-        <div class="candidate-layout" class:box-mode={selectMode === "box"}>
-          {#if selectMode === "list"}
+        {#if candidatePhase === "analysis" || selectMode === "list"}
+          <div
+            class="candidate-layout"
+            class:box-mode={candidatePhase === "regions" && selectMode === "box"}
+          >
+          {#if candidatePhase === "analysis" || selectMode === "list"}
           <aside class="candidate-list" aria-label="候选题目列表">
             {#each scan.candidates as candidate (candidate.id)}
               <article
@@ -1641,7 +1689,13 @@
                       <strong>第 {candidate.candidateNo} 题</strong>
                       <em class={`status-tag ${statusTone(candidate)}`}>{candidateStatus(candidate)}</em>
                     </span>
-                    <span class="candidate-text">{candidate.text || "（未识别到题干）"}</span>
+                    <span class="candidate-text">
+                      {candidatePhase === "analysis"
+                        ? candidate.text || "（未识别到题干）"
+                        : candidate.region
+                          ? "已框出题目范围，确认后分析题干"
+                          : "（未识别到题干）"}
+                    </span>
                     <span class="candidate-sub">
                       {TYPE_LABELS[candidate.questionType] || candidate.questionType}
                       {#if candidate.suspectedWrong}<span class="wrong-mark">疑似错题</span>{/if}
@@ -1663,7 +1717,11 @@
           {/if}
 
           <section class="candidate-detail" aria-label="候选详情">
-            {#if selectedCandidate && candidateEdit}
+            {#if candidatePhase !== "analysis"}
+              <div class="candidate-empty">
+                先确认题框范围，再点“确认题框并分析题目”进入题干与答案核对。
+              </div>
+            {:else if selectedCandidate && candidateEdit}
               <div class="detail-head">
                 <div>
                   <h3>第 {selectedCandidate.candidateNo} 题</h3>
@@ -1978,6 +2036,7 @@
             {/if}
           </section>
         </div>
+        {/if}
 
         {#if importSummary}
           <div class="import-summary" role="status">
@@ -2003,44 +2062,62 @@
 
     {#if step === "candidates" && scan}
       <footer class="scan-foot">
-        <div class="import-tags">
-          <span class="import-label">导入标签</span>
-          <div class="tag-chip-list">
-            {#each importTags as tag}
-              <span class="tag-chip">
-                {tag}
-                <button
-                  type="button"
-                  aria-label={`移除导入标签 ${tag}`}
-                  onclick={() => (importTags = importTags.filter((item) => item !== tag))}
-                >×</button>
-              </span>
-            {/each}
+        {#if candidatePhase === "regions"}
+          <div class="import-tags">
+            <span class="import-hint">
+              第 1 步 · 确认题框：已选 {selectedCount} / {scan.candidateCount} 道题。
+              确认后进入第 2 步分析题干与答案。
+            </span>
           </div>
-          <input
-            bind:value={importTagDraft}
-            type="text"
-            maxlength={MAX_TAG_LENGTH}
-            placeholder="输入后回车，最多 5 个"
-            disabled={importBusy || importTags.length >= 5}
-            onkeydown={handleImportTagKeydown}
-          />
-          {#if pendingConfirmCount > 0}
-            <span class="import-hint">还有 {pendingConfirmCount} 道待确认，确认后才能导入。</span>
-          {/if}
-          {#if blockedTotal > 0}
-            <span class="import-hint danger">有 {blockedTotal} 个阻塞项未处理。</span>
-          {/if}
-        </div>
-        <div class="import-actions">
-          <button type="button" class="secondary-button compact" onclick={close}>关闭</button>
-          <button
-            type="button"
-            class="primary-button compact"
-            disabled={importBusy || !importableCount || scanProcessing}
-            onclick={importSelected}
-          >{importBusy ? "导入中…" : `导入已确认（${importableCount}）`}</button>
-        </div>
+          <div class="import-actions">
+            <button type="button" class="secondary-button compact" onclick={close}>关闭</button>
+            <button
+              type="button"
+              class="primary-button compact"
+              disabled={analyzeBusy || !regionsTargets.length || scanProcessing}
+              onclick={confirmRegionsAndAnalyze}
+            >{analyzeBusy ? "分析中…" : `确认题框并分析（${regionsTargets.length}）`}</button>
+          </div>
+        {:else}
+          <div class="import-tags">
+            <span class="import-label">导入标签</span>
+            <div class="tag-chip-list">
+              {#each importTags as tag}
+                <span class="tag-chip">
+                  {tag}
+                  <button
+                    type="button"
+                    aria-label={`移除导入标签 ${tag}`}
+                    onclick={() => (importTags = importTags.filter((item) => item !== tag))}
+                  >×</button>
+                </span>
+              {/each}
+            </div>
+            <input
+              bind:value={importTagDraft}
+              type="text"
+              maxlength={MAX_TAG_LENGTH}
+              placeholder="输入后回车，最多 5 个"
+              disabled={importBusy || importTags.length >= 5}
+              onkeydown={handleImportTagKeydown}
+            />
+            {#if pendingConfirmCount > 0}
+              <span class="import-hint">还有 {pendingConfirmCount} 道待确认，确认后才能导入。</span>
+            {/if}
+            {#if blockedTotal > 0}
+              <span class="import-hint danger">有 {blockedTotal} 个阻塞项未处理。</span>
+            {/if}
+          </div>
+          <div class="import-actions">
+            <button type="button" class="secondary-button compact" onclick={close}>关闭</button>
+            <button
+              type="button"
+              class="primary-button compact"
+              disabled={importBusy || !importableCount || scanProcessing}
+              onclick={importSelected}
+            >{importBusy ? "导入中…" : `导入已确认（${importableCount}）`}</button>
+          </div>
+        {/if}
       </footer>
     {/if}
   </section>
