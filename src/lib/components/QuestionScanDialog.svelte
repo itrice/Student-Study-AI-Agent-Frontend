@@ -1501,16 +1501,6 @@
                 }}
               >{manualOpen ? "收起手工补录" : "手工补录漏题"}</button>
             </div>
-            <div class="candidate-bulk">
-              <button
-                type="button"
-                class="primary-button compact"
-                disabled={analyzeBusy || !regionsTargets.length || scanProcessing}
-                onclick={confirmRegionsAndAnalyze}
-              >{analyzeBusy
-                  ? "分析中…"
-                  : `确认题框并分析题目${regionsTargets.length ? `（${regionsTargets.length}）` : ""}`}</button>
-            </div>
           {:else}
             <div class="candidate-bulk">
               <button
@@ -1701,7 +1691,7 @@
           <section class="candidate-detail" aria-label="候选详情">
             {#if candidatePhase !== "analysis"}
               <div class="candidate-empty">
-                先确认题框范围，再点“确认题框并分析题目”进入题干与答案核对。
+                先确认题框范围，再点底部“分析已选题目”进入题干与答案核对。
               </div>
             {:else if selectedCandidate && candidateEdit}
               <div class="detail-head">
@@ -2058,7 +2048,7 @@
               class="primary-button compact"
               disabled={analyzeBusy || !regionsTargets.length || scanProcessing}
               onclick={confirmRegionsAndAnalyze}
-            >{analyzeBusy ? "分析中…" : `确认题框并分析（${regionsTargets.length}）`}</button>
+            >{analyzeBusy ? "分析中…" : `分析已选题目（${regionsTargets.length}）`}</button>
           </div>
         {:else}
           <div class="import-tags">
