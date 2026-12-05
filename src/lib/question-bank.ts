@@ -623,13 +623,46 @@ export function cancelScan(id: number): Promise<QuestionScan> {
 export const SCAN_POLL_INTERVAL_MS = 1500;
 export const SCAN_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** 终态：ready/partial/failed/cancelled/expired 都不再后台处理。 */
+export const SCAN_TERMINAL_STATUSES: ScanStatus[] = [
+  "ready",
+  "partial",
+  "failed",
+  "cancelled",
+  "expired"
+];
+
+export function isScanTerminal(status: ScanStatus | undefined | null) {
+  return Boolean(status && SCAN_TERMINAL_STATUSES.includes(status));
+}
+
 export function isScanRunning(scan: QuestionScan | null | undefined) {
   return scan?.status === "queued" || scan?.status === "processing";
+}
+
+/** statusUrl 可能是绝对地址、带 apiBase 的路径或裸路径，统一换算成 api() 需要的相对路径。 */
+function scanStatusPath(id: number, statusUrl?: string) {
+  if (!statusUrl) return `/questions/scans/${id}`;
+  let value = statusUrl;
+  if (/^https?:\/\//i.test(value)) {
+    const parsed = new URL(value);
+    value = `${parsed.pathname}${parsed.search}`;
+  }
+  if (value.startsWith(`${apiBase}/`)) value = value.slice(apiBase.length);
+  return value.startsWith("/") ? value : `/${value}`;
+}
+
+export async function fetchScanStatus(
+  id: number,
+  statusUrl?: string
+): Promise<QuestionScan> {
+  return api<QuestionScan>(scanStatusPath(id, statusUrl));
 }
 
 export async function waitForScan(
   id: number,
   options: {
+    statusUrl?: string;
     intervalMs?: number;
     timeoutMs?: number;
     onUpdate?: (scan: QuestionScan) => void;
@@ -639,7 +672,7 @@ export async function waitForScan(
   const intervalMs = options.intervalMs ?? SCAN_POLL_INTERVAL_MS;
   const timeoutMs = options.timeoutMs ?? SCAN_POLL_TIMEOUT_MS;
   const startedAt = Date.now();
-  let latest = await getScan(id);
+  let latest = await fetchScanStatus(id, options.statusUrl);
   options.onUpdate?.(latest);
   while (isScanRunning(latest)) {
     if (options.shouldStop?.()) return latest;
@@ -649,7 +682,7 @@ export async function waitForScan(
       });
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    latest = await getScan(id);
+    latest = await fetchScanStatus(id, options.statusUrl);
     options.onUpdate?.(latest);
   }
   return latest;
@@ -671,19 +704,61 @@ export function updateScanSelection(
   });
 }
 
-export function analyzeScan(
+export type AnalyzeScanOutcome =
+  | {
+      /** 202：任务已创建，分析仍在后台进行，需要通过 statusUrl / 扫描详情轮询。 */
+      pending: true;
+      httpStatus: number;
+      status?: ScanStatus;
+      statusUrl?: string;
+    }
+  | {
+      /** 200：同步完成，直接带回最新扫描体与逐题结果。 */
+      pending: false;
+      httpStatus: number;
+      scan: QuestionScan;
+      analyzedCount: number;
+      failedCount: number;
+      results: Array<Record<string, unknown>>;
+    };
+
+/**
+ * 提交候选分析。契约将来会改为异步：202 表示任务已创建、不能当失败处理，
+ * 必须继续轮询扫描详情（或 statusUrl）直到 ready/partial/failed/cancelled。
+ */
+export async function analyzeScan(
   id: number,
-  candidateIds: number[]
-): Promise<{
-  scan: QuestionScan;
-  analyzedCount: number;
-  failedCount: number;
-  results: Array<Record<string, unknown>>;
-}> {
-  return api(`/questions/scans/${id}/analyze`, {
+  candidateIds: number[],
+  idempotencyKey: string = createIdempotencyKey()
+): Promise<AnalyzeScanOutcome> {
+  const result = await apiDetailed<{
+    scan?: QuestionScan;
+    analyzedCount?: number;
+    failedCount?: number;
+    results?: Array<Record<string, unknown>>;
+    status?: ScanStatus;
+    statusUrl?: string;
+  }>(`/questions/scans/${id}/analyze`, {
     method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ candidateIds })
   });
+  if (result.status === 202 || !result.data?.scan) {
+    return {
+      pending: true,
+      httpStatus: result.status,
+      status: result.data?.status,
+      statusUrl: result.data?.statusUrl
+    };
+  }
+  return {
+    pending: false,
+    httpStatus: result.status,
+    scan: result.data.scan,
+    analyzedCount: result.data.analyzedCount ?? 0,
+    failedCount: result.data.failedCount ?? 0,
+    results: result.data.results ?? []
+  };
 }
 
 /** 候选操作统一返回「最新扫描体」：服务端返回的是候选对象，这里补一次读取。 */
