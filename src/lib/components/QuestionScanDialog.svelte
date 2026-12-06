@@ -77,7 +77,6 @@
   let failureFocus = $state<ScanFailure | null>(null);
   let mergeMode = $state(false);
   let mergeIds = $state<number[]>([]);
-  let selectionBusy = $state<string | null>(null);
   let splitOpen = $state(false);
   let splitRegions = $state<ScanRegion[]>([]);
   let splitDraft = $state<ScanRegion | null>(null);
@@ -2485,6 +2484,7 @@
     color: var(--ink);
     font-size: 0.72rem;
     line-height: 1.45;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
