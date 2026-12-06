@@ -1,7 +1,28 @@
 import { api, apiBase, apiDetailed } from "./api";
 import type { QuestionSubject } from "./question-tags";
+import {
+  type CalculationLayout,
+  type QuestionGroupType,
+  type QuestionType
+} from "./question-types";
 
 export type { QuestionSubject };
+export {
+  CALCULATION_LAYOUTS,
+  QUESTION_GROUP_TYPE_LABELS,
+  QUESTION_TYPES,
+  calculationLayoutLabel,
+  groupQuestionRecords,
+  isChoiceQuestion,
+  normalizedCalculationLayout,
+  questionTypeLabel,
+  supportsCalculationLayout,
+  type CalculationLayout,
+  type GroupedQuestionRecord,
+  type QuestionGroupBucket,
+  type QuestionGroupType,
+  type QuestionType
+} from "./question-types";
 
 export const QUESTION_SUBJECTS: Array<{
   value: QuestionSubject;
@@ -11,29 +32,6 @@ export const QUESTION_SUBJECTS: Array<{
   { value: "math", label: "数学", shortLabel: "数学" },
   { value: "chinese", label: "语文", shortLabel: "语文" },
   { value: "english", label: "英语", shortLabel: "英语" }
-];
-
-export type QuestionType =
-  | "general"
-  | "single_choice"
-  | "multiple_choice"
-  | "true_false"
-  | "fill_blank"
-  | "short_answer"
-  | "proof"
-  | "drawing"
-  | "composite";
-
-export const QUESTION_TYPES: Array<{ value: QuestionType; label: string }> = [
-  { value: "general", label: "通用" },
-  { value: "single_choice", label: "单选题" },
-  { value: "multiple_choice", label: "多选题" },
-  { value: "true_false", label: "判断题" },
-  { value: "fill_blank", label: "填空题" },
-  { value: "short_answer", label: "简答题" },
-  { value: "proof", label: "证明题" },
-  { value: "drawing", label: "作图题" },
-  { value: "composite", label: "复合题" }
 ];
 
 export type AnswerType = "auto" | "text" | "number" | "fraction" | "percent" | "ratio";
@@ -91,6 +89,18 @@ export interface QuestionPart {
   suggestedAnswer?: string;
 }
 
+export interface QuestionOption {
+  id?: number;
+  partId?: number | null;
+  position: number;
+  label: string;
+  text: string;
+  imageAttachmentId?: number | null;
+  isCorrect?: boolean;
+  sourceBlockIds?: string[];
+  pendingReasons?: string[];
+}
+
 export interface QuestionRecord {
   id: number;
   subject: QuestionSubject;
@@ -98,6 +108,12 @@ export interface QuestionRecord {
   studentAnswer?: string;
   knowledgePoint?: string;
   questionType?: QuestionType;
+  calculationLayout?: CalculationLayout | null;
+  options?: QuestionOption[];
+  groupId?: number | null;
+  groupPosition?: number | null;
+  groupTitle?: string | null;
+  groupType?: QuestionGroupType | null;
   status: string;
   revision: number;
   parts?: QuestionPart[];
@@ -121,6 +137,18 @@ export interface QuestionList {
   questions: QuestionRecord[];
 }
 
+export interface QuestionGroup {
+  id: number;
+  subject: QuestionSubject;
+  title: string;
+  groupType: QuestionGroupType;
+  sourceAttachmentId?: number | null;
+  questionCount: number;
+  questions: QuestionRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface EditableMistake extends QuestionRecord {
   correctAnswer?: string;
   analysis?: string;
@@ -130,6 +158,7 @@ export interface EditableMistake extends QuestionRecord {
 export interface CreateMistakePayload {
   subject: QuestionSubject;
   questionType?: QuestionType;
+  calculationLayout?: CalculationLayout | null;
   question: string;
   studentAnswer?: string;
   correctAnswer?: string;
@@ -152,6 +181,7 @@ export interface QuestionPartInput {
 export interface UpdateMistakePayload {
   subject?: QuestionSubject;
   questionType?: QuestionType;
+  calculationLayout?: CalculationLayout | null;
   question?: string;
   studentAnswer?: string;
   correctAnswer?: string;
@@ -190,6 +220,8 @@ export async function listQuestions(
   options: {
     category?: "all" | "mistake" | "normal";
     tag?: string;
+    questionType?: QuestionType;
+    grouped?: boolean;
     signal?: AbortSignal;
   } = {}
 ): Promise<QuestionList> {
@@ -199,6 +231,10 @@ export async function listQuestions(
     params.set("category", options.category);
   }
   if (options.tag) params.set("tag", options.tag);
+  if (options.questionType) params.set("questionType", options.questionType);
+  if (options.grouped !== undefined) {
+    params.set("grouped", String(options.grouped));
+  }
   return api<QuestionList>(`/questions?${params.toString()}`, {
     signal: options.signal
   });
@@ -206,6 +242,58 @@ export async function listQuestions(
 
 export function getQuestion(id: number): Promise<QuestionRecord> {
   return api<QuestionRecord>(`/questions/${id}`);
+}
+
+export function getQuestionGroup(id: number): Promise<QuestionGroup> {
+  return api<QuestionGroup>(`/question-groups/${id}`);
+}
+
+export function createQuestionGroup(payload: {
+  subject: QuestionSubject;
+  title?: string;
+  groupType?: QuestionGroupType;
+  sourceAttachmentId?: number | null;
+}): Promise<QuestionGroup> {
+  return api<QuestionGroup>("/question-groups", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function updateQuestionGroup(
+  id: number,
+  payload: { title?: string; groupType?: QuestionGroupType }
+): Promise<QuestionGroup> {
+  return api<QuestionGroup>(`/question-groups/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteQuestionGroup(id: number): Promise<{ deleted: true }> {
+  return api<{ deleted: true }>(`/question-groups/${id}`, {
+    method: "DELETE"
+  });
+}
+
+export function addQuestionGroupItems(
+  id: number,
+  questionIds: number[]
+): Promise<QuestionGroup> {
+  return api<QuestionGroup>(`/question-groups/${id}/items`, {
+    method: "POST",
+    body: JSON.stringify({ questionIds })
+  });
+}
+
+export function removeQuestionGroupItem(
+  groupId: number,
+  questionId: number
+): Promise<{ removed: true }> {
+  return api<{ removed: true }>(
+    `/question-groups/${groupId}/items/${questionId}`,
+    { method: "DELETE" }
+  );
 }
 
 export function createMistake(
@@ -431,13 +519,12 @@ export interface ScanCandidate {
   questionNo: number;
   analysisStage: "discovered" | "analyzed";
   questionType: QuestionType;
-  options: Array<{
-    position: number;
-    label: string;
-    text: string;
-    sourceBlockIds?: string[];
-    pendingReasons?: string[];
-  }>;
+  calculationLayout?: CalculationLayout | null;
+  options: QuestionOption[];
+  groupId?: number | null;
+  groupPosition?: number | null;
+  groupTitle?: string | null;
+  groupType?: QuestionGroupType | null;
   studentAnswer: string;
   suggestedAnswer: string;
   parts: ScanPart[];
@@ -856,6 +943,8 @@ export function mergeScanCandidate(
 export interface CreateManualCandidateInput {
   text: string;
   questionType?: QuestionType;
+  calculationLayout?: CalculationLayout | null;
+  questionGroupId?: number | null;
   questionNo?: number;
   studentAnswer?: string;
   suggestedAnswer?: string;
@@ -909,6 +998,10 @@ export function importScan(
     candidateIds: number[];
     expectedVersions: Record<string, number>;
     tags?: string[];
+    questionGroupId?: number;
+    createGroup?: boolean;
+    groupTitle?: string;
+    groupType?: QuestionGroupType;
   }
 ): Promise<{
   scan: QuestionScan;

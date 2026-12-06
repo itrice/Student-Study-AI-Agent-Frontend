@@ -2,6 +2,7 @@
   import { tick, onDestroy } from "svelte";
   import {
     ANSWER_TYPES,
+    CALCULATION_LAYOUTS,
     QUESTION_TYPES,
     analyzeScan,
     cancelScan,
@@ -13,6 +14,7 @@
     getScan,
     importScan,
     isScanRunning,
+    calculationLayoutLabel,
     mergeScanCandidate,
     restoreScanCandidate,
     splitScanCandidate,
@@ -20,7 +22,10 @@
     updateScanSelection,
     uploadQuestionImage,
     waitForScan,
+    normalizedCalculationLayout,
+    supportsCalculationLayout,
     type AnswerType,
+    type CalculationLayout,
     type QuestionAttachment,
     type QuestionScan,
     type QuestionSubject,
@@ -65,6 +70,12 @@
   let importBusy = $state(false);
   let importTags = $state<string[]>([]);
   let importTagDraft = $state("");
+  let importGroupMode = $state<"auto" | "none" | "existing" | "new">("auto");
+  let importGroupId = $state("");
+  let importGroupTitle = $state("");
+  let importGroupType = $state<"calculation_set" | "reading_set" | "general">(
+    "calculation_set"
+  );
   let importSummary = $state("");
   let importFailures = $state<
     Array<{ candidateId: number; status: string; error?: string; errorCode?: string }>
@@ -86,8 +97,14 @@
     id: number;
     text: string;
     questionType: QuestionType;
+    calculationLayout: CalculationLayout | null;
     studentAnswer: string;
     suggestedAnswer: string;
+    options: Array<{
+      key: string;
+      label: string;
+      text: string;
+    }>;
     parts: Array<{
       key: string;
       partNo: number;
@@ -731,8 +748,14 @@
       id: candidate.id,
       text: candidate.text || "",
       questionType: candidate.questionType || "general",
+      calculationLayout: candidate.calculationLayout || null,
       studentAnswer: candidate.studentAnswer || "",
       suggestedAnswer: candidate.suggestedAnswer || "",
+      options: (candidate.options || []).map((option, index) => ({
+        key: `${candidate.id}-option-${index}`,
+        label: option.label || String.fromCharCode(65 + index),
+        text: option.text || ""
+      })),
       parts: (candidate.parts || []).map((part: ScanPart, index: number) => ({
         key: `${candidate.id}-${part.partNo}-${index}`,
         partNo: part.partNo || index + 1,
@@ -806,6 +829,52 @@
     };
   }
 
+  function addCandidateOption() {
+    if (!candidateEdit) return;
+    if (candidateEdit.options.length >= 12) {
+      error = "选项最多 12 个。";
+      return;
+    }
+    candidateEdit = {
+      ...candidateEdit,
+      options: [
+        ...candidateEdit.options,
+        {
+          key: `option-${Date.now()}-${candidateEdit.options.length}`,
+          label: String.fromCharCode(65 + candidateEdit.options.length),
+          text: ""
+        }
+      ]
+    };
+  }
+
+  function removeCandidateOption(index: number) {
+    if (!candidateEdit) return;
+    candidateEdit = {
+      ...candidateEdit,
+      options: candidateEdit.options.filter((_, optionIndex) => optionIndex !== index)
+    };
+  }
+
+  function changeCandidateType(next: QuestionType) {
+    if (!candidateEdit) return;
+    candidateEdit = {
+      ...candidateEdit,
+      questionType: next,
+      calculationLayout: supportsCalculationLayout(next)
+        ? candidateEdit.calculationLayout
+        : null
+    };
+  }
+
+  function changeCandidateLayout(next: CalculationLayout | null) {
+    if (!candidateEdit) return;
+    candidateEdit = {
+      ...candidateEdit,
+      calculationLayout: next
+    };
+  }
+
   async function saveCandidate() {
     if (!scan || !candidateEdit || !selectedCandidate || busy) return;
     const candidate = selectedCandidate;
@@ -820,14 +889,29 @@
           answerSource: "user_confirmed" as const
         }))
       : undefined;
+    const choice =
+      candidateEdit.questionType === "single_choice" ||
+      candidateEdit.questionType === "multiple_choice";
+    const options = candidateEdit.options
+      .filter((option) => option.label.trim() || option.text.trim())
+      .map((option, index) => ({
+        position: index + 1,
+        label: option.label.trim() || String.fromCharCode(65 + index),
+        text: option.text.trim()
+      }));
     busy = true;
     error = "";
     try {
       scan = await updateScanCandidate(scan.id, candidate.id, {
         text: candidateEdit.text,
         questionType: candidateEdit.questionType,
+        calculationLayout: normalizedCalculationLayout(
+          candidateEdit.questionType,
+          candidateEdit.calculationLayout
+        ),
         studentAnswer: candidateEdit.studentAnswer,
         suggestedAnswer: candidateEdit.suggestedAnswer,
+        options: choice ? options : [],
         parts,
         expectedVersion: candidate.version ?? 0
       });
@@ -1076,6 +1160,17 @@
       error = "请先勾选需要录入的题目。";
       return;
     }
+    if (
+      importGroupMode === "existing" &&
+      (!/^\d+$/.test(importGroupId.trim()) || Number(importGroupId) < 1)
+    ) {
+      error = "请输入有效的现有题组编号。";
+      return;
+    }
+    if (importGroupMode === "new" && !importGroupTitle.trim()) {
+      error = "新建题组需要填写标题。";
+      return;
+    }
     error = "";
     importSummary = "";
     await runAnalyze(scan.id, ids);
@@ -1133,7 +1228,18 @@
       const result = await importScan(scan.id, {
         candidateIds: ids,
         expectedVersions,
-        tags: importTags
+        tags: importTags,
+        ...(importGroupMode === "existing"
+          ? { questionGroupId: Number(importGroupId) }
+          : importGroupMode === "new"
+            ? {
+                createGroup: true,
+                groupTitle: importGroupTitle.trim(),
+                groupType: importGroupType
+              }
+            : importGroupMode === "none"
+              ? { createGroup: false }
+              : {})
       });
       if (result.failedCount === 0) {
         onimported({ scanId: scan.id, importedCount: result.successCount });
@@ -1558,6 +1664,9 @@
                     </span>
                     <span class="candidate-sub">
                       {TYPE_LABELS[candidate.questionType] || candidate.questionType}
+                      {#if supportsCalculationLayout(candidate.questionType) && candidate.calculationLayout}
+                        <span>· {calculationLayoutLabel(candidate.calculationLayout)}</span>
+                      {/if}
                       {#if candidate.suspectedWrong}<span class="wrong-mark">疑似错题</span>{/if}
                       {#if candidate.importedQuestionId}<span>已导入 #{candidate.importedQuestionId}</span>{/if}
                       {#if blockersOf(candidate).length}
@@ -1777,15 +1886,50 @@
                 ></textarea>
               </label>
 
-              <div class="field-row">
+              {#if selectedCandidate.groupTitle}
+                <p class="candidate-group-note">
+                  题组：{selectedCandidate.groupTitle}
+                  {#if selectedCandidate.groupPosition}
+                    · 第 {selectedCandidate.groupPosition} 题
+                  {/if}
+                </p>
+              {/if}
+
+              <div
+                class="field-row"
+                class:three={supportsCalculationLayout(candidateEdit.questionType)}
+              >
                 <label class="field">
                   <span>题型</span>
-                  <select bind:value={candidateEdit.questionType}>
+                  <select
+                    value={candidateEdit.questionType}
+                    onchange={(event) =>
+                      changeCandidateType(
+                        event.currentTarget.value as QuestionType
+                      )}
+                  >
                     {#each QUESTION_TYPES as type}
                       <option value={type.value}>{type.label}</option>
                     {/each}
                   </select>
                 </label>
+                {#if supportsCalculationLayout(candidateEdit.questionType)}
+                  <label class="field">
+                    <span>计算形式</span>
+                    <select
+                      value={candidateEdit.calculationLayout ?? ""}
+                      onchange={(event) =>
+                        changeCandidateLayout(
+                          (event.currentTarget.value as CalculationLayout) || null
+                        )}
+                    >
+                      <option value="">未选择</option>
+                      {#each CALCULATION_LAYOUTS as layout}
+                        <option value={layout.value}>{layout.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {/if}
                 <label class="field">
                   <span>学生答案</span>
                   <textarea
@@ -1806,6 +1950,43 @@
                   maxlength="2000"
                 ></textarea>
               </label>
+
+              {#if candidateEdit.questionType === "single_choice" || candidateEdit.questionType === "multiple_choice"}
+                <section class="detail-parts" aria-label="候选选择题选项">
+                  <header>
+                    <div>
+                      <h4>选项</h4>
+                      <p>选项独立保存，不拼接进题干。</p>
+                    </div>
+                    <button
+                      type="button"
+                      class="text-button"
+                      disabled={busy || candidateEdit.options.length >= 12}
+                      onclick={addCandidateOption}
+                    >添加选项</button>
+                  </header>
+                  {#each candidateEdit.options as option, index (option.key)}
+                    <div class="candidate-option-row">
+                      <input
+                        bind:value={option.label}
+                        maxlength="8"
+                        aria-label={`第 ${index + 1} 个选项标号`}
+                      />
+                      <input
+                        bind:value={option.text}
+                        maxlength="2000"
+                        aria-label={`选项 ${option.label || index + 1}`}
+                      />
+                      <button
+                        type="button"
+                        class="text-button danger"
+                        disabled={busy}
+                        onclick={() => removeCandidateOption(index)}
+                      >删除</button>
+                    </div>
+                  {/each}
+                </section>
+              {/if}
 
               <section class="detail-parts">
                 <header>
@@ -1961,6 +2142,38 @@
               disabled={importBusy || importTags.length >= 5}
               onkeydown={handleImportTagKeydown}
             />
+            <label class="import-group-mode">
+              <span>题组</span>
+              <select bind:value={importGroupMode}>
+                <option value="auto">自动处理</option>
+                <option value="none">不加入题组</option>
+                <option value="existing">加入现有题组</option>
+                <option value="new">新建题组</option>
+              </select>
+            </label>
+            {#if importGroupMode === "existing"}
+              <input
+                bind:value={importGroupId}
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                placeholder="题组编号"
+                aria-label="现有题组编号"
+              />
+            {:else if importGroupMode === "new"}
+              <input
+                bind:value={importGroupTitle}
+                maxlength="200"
+                placeholder="题组标题"
+                aria-label="新题组标题"
+              />
+              <select bind:value={importGroupType} aria-label="新题组类型">
+                <option value="calculation_set">计算题组</option>
+                <option value="reading_set">阅读题组</option>
+                <option value="general">普通题组</option>
+              </select>
+            {/if}
             {#if pendingConfirmCount > 0}
               <span class="import-hint">还有 {pendingConfirmCount} 道待确认，确认后才能导入。</span>
             {/if}
@@ -2582,6 +2795,15 @@
     font-size: 0.7rem;
   }
 
+  .candidate-group-note {
+    margin: 0;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-soft);
+    background: var(--paper-deep);
+    font-size: 0.74rem;
+  }
+
   .candidate-preview {
     width: 100%;
     max-height: 180px;
@@ -2687,6 +2909,24 @@
     margin: 1px 0 0;
     color: var(--ink-soft);
     font-size: 0.65rem;
+  }
+
+  .candidate-option-row {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .candidate-option-row input {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    background: var(--card);
   }
 
   .candidate-part {
@@ -2795,6 +3035,30 @@
     font-size: 0.72rem;
   }
 
+  .import-group-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink-soft);
+    font-size: 0.7rem;
+    font-weight: 700;
+  }
+
+  .import-tags select,
+  .import-tags input[type="number"] {
+    min-height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    background: var(--card);
+    font-size: 0.72rem;
+  }
+
+  .import-tags input[type="number"] {
+    width: 110px;
+  }
+
   .import-actions {
     display: flex;
     flex: none;
@@ -2899,6 +3163,12 @@
     }
 
     .import-tags input[type="text"] {
+      width: 100%;
+    }
+
+    .import-group-mode,
+    .import-tags select,
+    .import-tags input[type="number"] {
       width: 100%;
     }
 

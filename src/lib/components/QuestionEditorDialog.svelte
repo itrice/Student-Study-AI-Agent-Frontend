@@ -3,17 +3,22 @@
   import QuestionImageManager from "./QuestionImageManager.svelte";
   import {
     ANSWER_TYPES,
+    CALCULATION_LAYOUTS,
     QUESTION_TYPES,
     createIdempotencyKey,
     createMistake,
     getEditableMistake,
     requestEditSession,
     updateMistake,
+    normalizedCalculationLayout,
+    supportsCalculationLayout,
     type AnswerType,
+    type CalculationLayout,
     type EditableMistake,
     type QuestionAttachment,
     type QuestionPart,
     type QuestionPartInput,
+    type QuestionOption,
     type QuestionRecord,
     type QuestionSubject,
     type QuestionType,
@@ -49,6 +54,11 @@
     key: string;
     acceptedAnswersText: string;
   };
+  type EditableOption = {
+    key: string;
+    label: string;
+    text: string;
+  };
 
   let loading = $state(false);
   let loadError = $state("");
@@ -66,6 +76,7 @@
     mode === "edit" ? (question?.subject ?? "") : ""
   );
   let questionType = $state<QuestionType>("general");
+  let calculationLayout = $state<CalculationLayout | null>(null);
   let questionText = $state("");
   let studentAnswer = $state("");
   let correctAnswer = $state("");
@@ -75,6 +86,7 @@
   let attachments = $state<QuestionAttachment[]>([]);
   let persistedIds = $state<number[]>([]);
   let parts = $state<EditablePart[]>([]);
+  let options = $state<EditableOption[]>([]);
   let tags = $state<string[]>([]);
   let tagDraft = $state("");
   let tagSuggestions = $state<TagSummary[]>([]);
@@ -82,12 +94,15 @@
   let idempotencyKey = $state("");
   let tokenExpiresAt = $state("");
 
-  let isMath = $derived(subject === "math");
   let typeOptions = $derived(
     subject && subject !== "math"
       ? QUESTION_TYPES.filter((item) => item.value === "general")
       : QUESTION_TYPES
   );
+  let isChoice = $derived(
+    questionType === "single_choice" || questionType === "multiple_choice"
+  );
+  let isCalculation = $derived(supportsCalculationLayout(questionType));
 
   function newPart(index: number): EditablePart {
     return {
@@ -101,6 +116,42 @@
     };
   }
 
+  function optionLabel(index: number) {
+    return String.fromCharCode(65 + (index % 26));
+  }
+
+  function newOption(index: number): EditableOption {
+    return {
+      key: `option-${Date.now()}-${index}`,
+      label: optionLabel(index),
+      text: ""
+    };
+  }
+
+  function ensureOptions() {
+    if (options.length) return;
+    options = Array.from({ length: 4 }, (_, index) => newOption(index));
+  }
+
+  function changeQuestionType(next: QuestionType) {
+    questionType = next;
+    if (!supportsCalculationLayout(next)) calculationLayout = null;
+    if (next === "single_choice" || next === "multiple_choice") ensureOptions();
+  }
+
+  function addOption() {
+    if (options.length >= 12) {
+      formError = "选项最多 12 个";
+      return;
+    }
+    options = [...options, newOption(options.length)];
+  }
+
+  function removeOption(index: number) {
+    options = options.filter((_, optionIndex) => optionIndex !== index);
+    formError = "";
+  }
+
   function partAnswersText(part: QuestionPart) {
     const accepted = (part as QuestionPart & { acceptedAnswers?: string[] })
       .acceptedAnswers;
@@ -111,6 +162,7 @@
   function fillFromEdit(data: EditableMistake) {
     subject = data.subject;
     questionType = (data.questionType || "general") as QuestionType;
+    calculationLayout = data.calculationLayout || null;
     questionText = data.question || "";
     studentAnswer = data.studentAnswer || "";
     correctAnswer = data.correctAnswer || "";
@@ -131,6 +183,11 @@
         .filter(Boolean)
         .join("\n"),
       answerType: (part.answerType || "auto") as AnswerType
+    }));
+    options = (data.options || []).map((option, index) => ({
+      key: `edit-option-${option.id ?? index}-${index}`,
+      label: option.label || optionLabel(index),
+      text: option.text || ""
     }));
     tags = [...(data.tags || [])];
   }
@@ -238,6 +295,7 @@
 
   function validate() {
     if (!subject) return "请先选择学科";
+    if (isCalculation && !calculationLayout) return "计算题需要选择计算形式";
     if (!questionText.trim() && attachments.length === 0) {
       return "题目文字和图片至少填写一项";
     }
@@ -253,6 +311,9 @@
       if (!answers.length) return `第 ${index + 1} 个小问需要填写标准答案`;
     }
     if (attachments.length > 6) return "题目图片最多 6 张";
+    if (isChoice && (!original || choiceOptionsChanged())) {
+      return "后端选择题选项保存接口尚未提供，当前不能保存选择题";
+    }
     return "";
   }
 
@@ -268,6 +329,28 @@
         .filter(Boolean),
       answerType: part.answerType
     }));
+  }
+
+  function normalizedOptions(): QuestionOption[] {
+    return options
+      .filter((option) => option.label.trim() || option.text.trim())
+      .map((option, index) => ({
+        position: index + 1,
+        label: option.label.trim() || optionLabel(index),
+        text: option.text.trim()
+      }));
+  }
+
+  function choiceOptionsChanged() {
+    if (!original) return true;
+    const originalOptions = (original.options || []).map((option, index) => ({
+      position: option.position ?? index + 1,
+      label: option.label || optionLabel(index),
+      text: option.text || ""
+    }));
+    return (
+      JSON.stringify(normalizedOptions()) !== JSON.stringify(originalOptions)
+    );
   }
 
   function originalParts(data: EditableMistake): QuestionPartInput[] {
@@ -297,6 +380,16 @@
     if (questionType !== ((data.questionType || "general") as QuestionType)) {
       payload.questionType = questionType;
     }
+    if (normalizedCalculationLayout(questionType, calculationLayout) !==
+        normalizedCalculationLayout(
+          (data.questionType || "general") as QuestionType,
+          data.calculationLayout
+        )) {
+      payload.calculationLayout = normalizedCalculationLayout(
+        questionType,
+        calculationLayout
+      );
+    }
     const nextAttachmentIds = attachments.map((item) => item.id);
     const previousAttachmentIds = (data.attachments || []).map((item) => item.id);
     if (JSON.stringify(nextAttachmentIds) !== JSON.stringify(previousAttachmentIds)) {
@@ -324,6 +417,10 @@
       const payload = {
         subject,
         questionType,
+        calculationLayout: normalizedCalculationLayout(
+          questionType,
+          calculationLayout
+        ),
         question: questionText.trim(),
         studentAnswer: studentAnswer.trim(),
         correctAnswer: correctAnswer.trim(),
@@ -441,9 +538,11 @@
         curriculumStatus: "知识点归类状态",
         errorType: "错因",
         questionType: "题型",
+        calculationLayout: "计算形式",
         attachments: "附件",
         attachmentIds: "附件",
-        parts: "小问"
+        parts: "小问",
+        options: "选项"
       } as Record<string, string>
     )[value] || value;
   }
@@ -527,7 +626,7 @@
                   aria-checked={subject === value}
                   onclick={() => {
                     subject = value as QuestionSubject;
-                    if (subject !== "math") questionType = "general";
+                    if (subject !== "math") changeQuestionType("general");
                   }}
                 >{label}</button>
               {/each}
@@ -546,8 +645,9 @@
           <label class="field">
             <span>题型</span>
             <select
-              bind:value={questionType}
-              disabled={!isMath && mode === "create"}
+              value={questionType}
+              onchange={(event) =>
+                changeQuestionType(event.currentTarget.value as QuestionType)}
             >
               {#each typeOptions as option}
                 <option value={option.value}>{option.label}</option>
@@ -559,6 +659,23 @@
             <input bind:value={knowledgePoint} maxlength="100" placeholder="如：百分数" />
           </label>
         </div>
+
+        {#if isCalculation}
+          <label class="field">
+            <span>计算形式 <em>必选</em></span>
+            <select
+              value={calculationLayout ?? ""}
+              onchange={(event) =>
+                calculationLayout =
+                  (event.currentTarget.value as CalculationLayout) || null}
+            >
+              <option value="">请选择横式、竖式或脱式</option>
+              {#each CALCULATION_LAYOUTS as layout}
+                <option value={layout.value}>{layout.label}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
 
         <div class="field-row two">
           <label class="field">
@@ -572,23 +689,23 @@
         </div>
 
         <label class="field">
-          <span>题干</span>
+          <span>{isCalculation ? "算式" : questionType === "word_problem" ? "完整题干" : "题干"}</span>
           <textarea
             bind:value={questionText}
             rows="3"
             maxlength="3000"
-            placeholder="输入完整题目，长文本会自动换行"
+            placeholder={isCalculation ? "输入算式摘要" : "输入完整题目，长文本会自动换行"}
           ></textarea>
           <small>{questionText.length} / 3000</small>
         </label>
 
         <div class="field-row two">
           <label class="field">
-            <span>学生答案</span>
+            <span>{isCalculation ? "学生最终答案" : "学生答案"}</span>
             <textarea bind:value={studentAnswer} rows="2" maxlength="1000"></textarea>
           </label>
           <label class="field">
-            <span>正确答案</span>
+            <span>{isCalculation ? "正确最终答案" : "正确答案"}</span>
             <textarea
               bind:value={correctAnswer}
               rows="2"
@@ -603,18 +720,70 @@
           <textarea bind:value={analysis} rows="3" maxlength="3000"></textarea>
         </label>
 
+        {#if isChoice}
+          <section class="form-section">
+            <header>
+              <div>
+                <h3>选项</h3>
+                <p>选项独立保存，不拼接进题干。</p>
+              </div>
+              <button
+                type="button"
+                class="secondary-button compact"
+                disabled={submitting || options.length >= 12}
+                onclick={addOption}
+              >添加选项</button>
+            </header>
+            <div class="option-editor-list">
+              {#each options as option, index (option.key)}
+                <div class="option-editor-row">
+                  <label class="field option-label">
+                    <span>标号</span>
+                    <input
+                      bind:value={option.label}
+                      maxlength="8"
+                      aria-label={`第 ${index + 1} 个选项标号`}
+                    />
+                  </label>
+                  <label class="field">
+                    <span>选项内容</span>
+                    <input
+                      bind:value={option.text}
+                      maxlength="500"
+                      aria-label={`选项 ${option.label || index + 1}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    class="text-danger option-remove"
+                    disabled={submitting}
+                    onclick={() => removeOption(index)}
+                  >删除</button>
+                </div>
+              {/each}
+            </div>
+            <p class="parts-empty">
+              正确答案填写选项标号{questionType === "multiple_choice" ? "，多个答案用分号分隔" : "，单选只能填写一个"}。
+            </p>
+          </section>
+        {/if}
+
         <section class="form-section">
           <header>
             <div>
-              <h3>小问</h3>
-              <p>可添加多个小问，每行填写一个可接受的标准答案。</p>
+              <h3>{questionType === "fill_blank" ? "空位" : "小问"}</h3>
+              <p>
+                {questionType === "fill_blank"
+                  ? "每个空位单独填写提示、学生答案和标准答案。"
+                  : "可添加多个小问，每行填写一个可接受的标准答案。"}
+              </p>
             </div>
             <button
               type="button"
               class="secondary-button compact"
               disabled={submitting || parts.length >= 20}
               onclick={addPart}
-            >添加小问</button>
+            >{questionType === "fill_blank" ? "添加空位" : "添加小问"}</button>
           </header>
 
           {#if parts.length}
@@ -622,7 +791,7 @@
               {#each parts as part, index (part.key)}
                 <article class="part-card">
                   <header>
-                    <strong>小问 {index + 1}</strong>
+                    <strong>{questionType === "fill_blank" ? "第" : "小问"} {index + 1}{questionType === "fill_blank" ? "空" : ""}</strong>
                     <button
                       type="button"
                       class="text-danger"
@@ -1010,6 +1179,27 @@
     font-size: 0.72rem;
   }
 
+  .option-editor-list {
+    display: grid;
+    gap: 8px;
+  }
+
+  .option-editor-row {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+  }
+
+  .option-label {
+    max-width: 80px;
+  }
+
+  .option-remove {
+    min-height: 42px;
+    padding: 0 8px;
+  }
+
   .parts-list {
     display: flex;
     flex-direction: column;
@@ -1262,6 +1452,10 @@
     .field-row.two,
     .field-row.three {
       grid-template-columns: 1fr;
+    }
+
+    .option-editor-row {
+      grid-template-columns: 70px minmax(0, 1fr) auto;
     }
 
     .editor-body {
