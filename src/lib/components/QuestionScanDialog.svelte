@@ -1459,7 +1459,7 @@
           {#if selectMode === "box"}
             <section class="box-select" aria-label="确认题框范围">
               {#if pageImageUrl}
-                <div class="box-select-stage">
+                <div class="box-select-stage" class:is-processing={scanProcessing}>
                   <CandidateBoxEditor
                     imageUrl={pageImageUrl}
                     imageAlt="作业页原图"
@@ -2380,6 +2380,18 @@
     position: relative;
   }
 
+  .box-select-stage.is-processing::after {
+    position: absolute;
+    z-index: 6;
+    inset: 0;
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--paper) 22%, transparent);
+    backdrop-filter: blur(3px) saturate(0.72);
+    -webkit-backdrop-filter: blur(3px) saturate(0.72);
+    content: "";
+    cursor: wait;
+  }
+
   .box-hint {
     margin: 6px 2px 0;
     color: var(--ink-soft);
@@ -3059,16 +3071,15 @@
   .scan-progress.is-overlay {
     position: absolute;
     z-index: 8;
-    top: 12px;
-    right: 12px;
-    left: 12px;
-    width: auto;
+    top: 50%;
+    left: 50%;
+    width: min(calc(100% - 24px), 620px);
     max-width: 620px;
-    margin-inline: auto;
     border-color: color-mix(in srgb, var(--math) 58%, var(--line));
     background: color-mix(in srgb, var(--card) 94%, transparent);
     box-shadow: var(--shadow-md);
     backdrop-filter: blur(8px);
+    transform: translate(-50%, -50%);
   }
 
   .scan-progress.is-overlay button {
@@ -3274,5 +3285,15 @@
 
   .import-hint.danger {
     color: #b4341f;
+  }
+
+  @media (max-width: 620px) {
+    .scan-progress.is-overlay {
+      top: 50%;
+      right: auto;
+      left: 50%;
+      width: calc(100% - 16px);
+      transform: translate(-50%, -50%);
+    }
   }
 </style>
