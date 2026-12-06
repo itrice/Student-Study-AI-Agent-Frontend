@@ -114,6 +114,7 @@ export interface QuestionRecord {
   groupPosition?: number | null;
   groupTitle?: string | null;
   groupType?: QuestionGroupType | null;
+  completenessStatus?: "confirmed" | "incomplete" | "unknown";
   status: string;
   revision: number;
   parts?: QuestionPart[];

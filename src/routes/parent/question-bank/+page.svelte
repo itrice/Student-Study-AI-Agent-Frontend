@@ -412,6 +412,18 @@
     return type ? QUESTION_GROUP_TYPE_LABELS[type] : "题组";
   }
 
+  function groupConfirmedCount(groupId: number): number {
+    const listEntry = bankEntries.find(
+      (entry) => entry.kind === "group" && entry.group.groupId === groupId
+    );
+    const entries =
+      groupDetails[groupId]?.questions ??
+      (listEntry?.kind === "group" ? listEntry.group.questions : []);
+    return entries.filter(
+      (question) => question.completenessStatus === "confirmed"
+    ).length;
+  }
+
   async function loadGroupDetail(id: number) {
     try {
       const detail = await getQuestionGroup(id);
@@ -943,6 +955,7 @@
                       {groupTypeLabel(entry.group.groupId)} ·
                       {groupDetails[entry.group.groupId]?.questionCount ??
                         entry.group.questions.length} 题
+                      · 已确认 {groupConfirmedCount(entry.group.groupId)} 题
                     </span>
                   </span>
                   <span class="group-chevron" aria-hidden="true">
