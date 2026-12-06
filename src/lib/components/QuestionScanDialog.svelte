@@ -77,10 +77,6 @@
   let failureFocus = $state<ScanFailure | null>(null);
   let mergeMode = $state(false);
   let mergeIds = $state<number[]>([]);
-  let manualOpen = $state(false);
-  let manualText = $state("");
-  let manualAnswer = $state("");
-  let manualType = $state<QuestionType>("general");
   let splitOpen = $state(false);
   let splitRegions = $state<ScanRegion[]>([]);
   let splitDraft = $state<ScanRegion | null>(null);
@@ -779,25 +775,6 @@
     }
   }
 
-  async function bulkSelection(action: "select_all" | "select_wrong" | "clear_all") {
-    if (!scan || selectionBusy) return;
-    selectionBusy = action;
-    error = "";
-    try {
-      scan = await updateScanSelection(scan.id, action);
-      const current =
-        scan.candidates.find((item) => item.id === selectedCandidateId) ||
-        scan.candidates[0] ||
-        null;
-      selectedCandidateId = current?.id ?? null;
-      syncEditor(current);
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : "批量选择失败，请重试。";
-    } finally {
-      selectionBusy = null;
-    }
-  }
-
   function addPartToCandidate() {
     if (!candidateEdit) return;
     if (candidateEdit.parts.length >= 20) {
@@ -1077,36 +1054,6 @@
       }
     } finally {
       splitBusy = false;
-    }
-  }
-
-  async function submitManualCandidate() {
-    if (!scan) return;
-    const text = manualText.trim();
-    if (!text) {
-      error = "请填写题干后再保存。";
-      return;
-    }
-    busy = true;
-    error = "";
-    try {
-      scan = await createManualScanCandidate(scan.id, {
-        text,
-        questionType: manualType,
-        studentAnswer: manualAnswer,
-        suggestedAnswer: ""
-      });
-      manualOpen = false;
-      manualText = "";
-      manualAnswer = "";
-      const created = scan.candidates.at(-1) || null;
-      selectedCandidateId = created?.id ?? null;
-      syncEditor(created);
-      status = "已补录一道候选题，确认后才能导入。";
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : "手工补录失败，请重试。";
-    } finally {
-      busy = false;
     }
   }
 
@@ -1454,38 +1401,8 @@
           <p class="scan-hint" role="status">{pollNote}</p>
         {/if}
 
-        <div class="candidate-toolbar">
-          {#if candidatePhase === "regions"}
-            <div class="candidate-bulk">
-              <button
-                type="button"
-                class="text-button"
-                disabled={Boolean(selectionBusy)}
-                onclick={() => bulkSelection("select_all")}
-              >全选完整题</button>
-              <button
-                type="button"
-                class="text-button"
-                disabled={Boolean(selectionBusy)}
-                onclick={() => bulkSelection("select_wrong")}
-              >全部疑似错题</button>
-              <button
-                type="button"
-                class="text-button"
-                disabled={Boolean(selectionBusy)}
-                onclick={() => bulkSelection("clear_all")}
-              >取消全选</button>
-              <button
-                type="button"
-                class="text-button"
-                onclick={() => {
-                  manualOpen = !manualOpen;
-                  manualText = "";
-                  manualAnswer = "";
-                }}
-              >{manualOpen ? "收起手工补录" : "手工补录漏题"}</button>
-            </div>
-          {:else}
+        {#if candidatePhase === "analysis"}
+          <div class="candidate-toolbar">
             <div class="candidate-bulk">
               <button
                 type="button"
@@ -1508,42 +1425,7 @@
                 onclick={confirmAllPending}
               >{bulkConfirmBusy ? "确认中…" : `确认全部待确认（${pendingConfirmCount}）`}</button>
             </div>
-          {/if}
-        </div>
-
-        {#if manualOpen}
-          <section class="manual-panel" aria-label="手工补录候选题">
-            <header>
-              <h4>手工补录漏题</h4>
-              <p>OCR 漏识别时直接补录，补录后同样需要确认才能导入。</p>
-            </header>
-            <label class="field">
-              <span>题干</span>
-              <textarea bind:value={manualText} rows="3" maxlength="5000"></textarea>
-            </label>
-            <div class="field-row">
-              <label class="field">
-                <span>题型</span>
-                <select bind:value={manualType}>
-                  {#each QUESTION_TYPES as type}
-                    <option value={type.value}>{type.label}</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="field">
-                <span>学生答案</span>
-                <input bind:value={manualAnswer} maxlength="2000" />
-              </label>
-            </div>
-            <div class="detail-actions">
-              <button
-                type="button"
-                class="primary-button compact"
-                disabled={busy || !manualText.trim()}
-                onclick={submitManualCandidate}
-              >{busy ? "保存中…" : "补录为候选题"}</button>
-            </div>
-          </section>
+          </div>
         {/if}
 
         {#if candidatePhase === "regions"}
@@ -2602,6 +2484,7 @@
     color: var(--ink);
     font-size: 0.72rem;
     line-height: 1.45;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
@@ -3323,26 +3206,6 @@
   .split-box.draft {
     border-style: dashed;
     background: rgba(47, 122, 92, 0.06);
-  }
-
-  .manual-panel {
-    display: grid;
-    gap: 8px;
-    padding: 10px 12px;
-    border: 1px dashed var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--bg-soft, #faf7f2);
-  }
-
-  .manual-panel header h4 {
-    margin: 0;
-    font-size: 0.86rem;
-  }
-
-  .manual-panel header p {
-    margin: 3px 0 0;
-    color: var(--ink-soft);
-    font-size: 0.74rem;
   }
 
   .confirm-hint {
