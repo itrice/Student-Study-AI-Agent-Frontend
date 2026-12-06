@@ -1224,10 +1224,21 @@
           {/if}
           · 已分析 {scan.analyzedCount ?? 0} / {scan.candidateCount ?? 0} 道
         </p>
+        {#if overlay}
+          <div
+            class="overlay-track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={scanPercent}
+          >
+            <div class="overlay-bar" style:width={`${scanPercent}%`}></div>
+          </div>
+        {/if}
       </div>
       <button
         type="button"
-        class="secondary-button compact"
+        class={overlay ? "overlay-button" : "secondary-button compact"}
         disabled={cancelBusy}
         onclick={cancelCurrentScan}
       >{cancelBusy ? "取消中…" : "取消任务"}</button>
@@ -2385,9 +2396,9 @@
     z-index: 6;
     inset: 0;
     border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--paper) 22%, transparent);
-    backdrop-filter: blur(3px) saturate(0.72);
-    -webkit-backdrop-filter: blur(3px) saturate(0.72);
+    background: rgba(16, 24, 20, 0.46);
+    backdrop-filter: blur(1.5px);
+    -webkit-backdrop-filter: blur(1.5px);
     content: "";
     cursor: wait;
   }
@@ -3073,17 +3084,49 @@
     z-index: 8;
     top: 50%;
     left: 50%;
-    width: min(calc(100% - 24px), 620px);
-    max-width: 620px;
-    border-color: color-mix(in srgb, var(--math) 58%, var(--line));
-    background: color-mix(in srgb, var(--card) 94%, transparent);
-    box-shadow: var(--shadow-md);
-    backdrop-filter: blur(8px);
+    display: flex;
+    width: min(calc(100% - 32px), 380px);
+    max-width: 380px;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    color: #fff;
+    background: transparent;
+    box-shadow: none;
+    text-align: center;
     transform: translate(-50%, -50%);
   }
 
-  .scan-progress.is-overlay button {
-    flex: none;
+  .scan-progress.is-overlay > div {
+    display: grid;
+    width: min(300px, 86%);
+    justify-items: center;
+    gap: 6px;
+  }
+
+  .scan-progress.is-overlay strong {
+    font-size: 0.92rem;
+    font-weight: 800;
+  }
+
+  .scan-progress.is-overlay p {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 0.74rem;
+  }
+
+  .scan-progress.is-overlay .overlay-track {
+    width: min(300px, 100%);
+    margin-top: 2px;
+  }
+
+  .scan-progress.is-overlay .overlay-button {
+    margin-top: 4px;
+    min-height: auto;
+    padding: 4px 12px;
   }
 
   .scan-progress p {
