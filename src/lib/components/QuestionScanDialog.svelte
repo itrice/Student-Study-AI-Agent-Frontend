@@ -1210,6 +1210,31 @@
   }
 </script>
 
+{#snippet scanProgressCard(overlay: boolean)}
+  {#if scan}
+    <div class="scan-progress" class:is-overlay={overlay} role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <div>
+        <strong>{pollNote || analyzeNote || "正在后台分析候选题…"}</strong>
+        <p>
+          阶段 {stageLabel(scanStage || scan.stage)}
+          · 已完成 {scanPercent}%
+          {#if scan.progress?.current !== undefined && scan.progress?.total !== undefined}
+            · {scan.progress.current}/{scan.progress.total}
+          {/if}
+          · 已分析 {scan.analyzedCount ?? 0} / {scan.candidateCount ?? 0} 道
+        </p>
+      </div>
+      <button
+        type="button"
+        class="secondary-button compact"
+        disabled={cancelBusy}
+        onclick={cancelCurrentScan}
+      >{cancelBusy ? "取消中…" : "取消任务"}</button>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="scan-backdrop" role="presentation">
   <section class="scan-dialog" role="dialog" aria-modal="true" aria-labelledby="scan-title">
     <header class="scan-head">
@@ -1367,27 +1392,8 @@
           </span>
         </div>
 
-        {#if scanProcessing}
-          <div class="scan-progress" role="status">
-            <span class="spinner" aria-hidden="true"></span>
-            <div>
-              <strong>{pollNote || analyzeNote || "正在后台分析候选题…"}</strong>
-              <p>
-                阶段 {stageLabel(scanStage || scan.stage)}
-                · 已完成 {scanPercent}%
-                {#if scan.progress?.current !== undefined && scan.progress?.total !== undefined}
-                  · {scan.progress.current}/{scan.progress.total}
-                {/if}
-                · 已分析 {scan.analyzedCount ?? 0} / {scan.candidateCount ?? 0} 道
-              </p>
-            </div>
-            <button
-              type="button"
-              class="secondary-button compact"
-              disabled={cancelBusy}
-              onclick={cancelCurrentScan}
-            >{cancelBusy ? "取消中…" : "取消任务"}</button>
-          </div>
+        {#if scanProcessing && candidatePhase === "analysis"}
+          {@render scanProgressCard(false)}
         {/if}
 
         {#if scan.status === "failed" && scan.errorMessage}
@@ -1453,19 +1459,24 @@
           {#if selectMode === "box"}
             <section class="box-select" aria-label="确认题框范围">
               {#if pageImageUrl}
-                <CandidateBoxEditor
-                  imageUrl={pageImageUrl}
-                  imageAlt="作业页原图"
-                  items={boxItems}
-                  disabled={Boolean(selectionBusy) || Boolean(regionBusyId) || scanProcessing}
-                  onregion={handleBoxRegion}
-                  oncommit={commitBoxRegion}
-                  ontoggle={handleBoxToggle}
-                  onfocusitem={(id) => {
-                    const target = scan?.candidates.find((candidate) => candidate.id === id);
-                    if (target) openCandidate(target);
-                  }}
-                />
+                <div class="box-select-stage">
+                  <CandidateBoxEditor
+                    imageUrl={pageImageUrl}
+                    imageAlt="作业页原图"
+                    items={boxItems}
+                    disabled={Boolean(selectionBusy) || Boolean(regionBusyId) || scanProcessing}
+                    onregion={handleBoxRegion}
+                    oncommit={commitBoxRegion}
+                    ontoggle={handleBoxToggle}
+                    onfocusitem={(id) => {
+                      const target = scan?.candidates.find((candidate) => candidate.id === id);
+                      if (target) openCandidate(target);
+                    }}
+                  />
+                  {#if scanProcessing}
+                    {@render scanProgressCard(true)}
+                  {/if}
+                </div>
               {:else}
                 <p class="scan-hint">这次扫描没有原图，请切换到列表选题。</p>
               {/if}
@@ -2365,6 +2376,10 @@
     margin-bottom: 10px;
   }
 
+  .box-select-stage {
+    position: relative;
+  }
+
   .box-hint {
     margin: 6px 2px 0;
     color: var(--ink-soft);
@@ -2836,6 +2851,20 @@
       flex-wrap: wrap;
     }
 
+    .scan-progress.is-overlay {
+      top: 8px;
+      right: 8px;
+      left: 8px;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 9px 10px;
+    }
+
+    .scan-progress.is-overlay button {
+      min-height: 32px;
+      padding-inline: 10px;
+    }
+
     .field-row,
     .field-row.three {
       grid-template-columns: 1fr;
@@ -3020,6 +3049,30 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--math-pale);
+  }
+
+  .scan-progress > div {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .scan-progress.is-overlay {
+    position: absolute;
+    z-index: 8;
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-width: 620px;
+    margin-inline: auto;
+    border-color: color-mix(in srgb, var(--math) 58%, var(--line));
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+    box-shadow: var(--shadow-md);
+    backdrop-filter: blur(8px);
+  }
+
+  .scan-progress.is-overlay button {
+    flex: none;
   }
 
   .scan-progress p {
