@@ -8,6 +8,7 @@
     QUESTION_STATUS_LABELS,
     QUESTION_SUBJECTS,
     QUESTION_TYPES,
+    answerTypeLabel,
     calculationLayoutLabel,
     deleteQuestionGroup,
     deleteMistake,
@@ -780,8 +781,15 @@
         <button type="button" class="secondary-button" onclick={openCreate}>
           <span class="action-mark" aria-hidden="true">＋</span>手工录入
         </button>
-        <button type="button" class="primary-button" onclick={() => (scanOpen = true)}>
-          <span class="action-mark camera" aria-hidden="true"></span>拍照录入
+        <button
+          type="button"
+          class="primary-button scan-entry"
+          disabled={subject !== "math"}
+          title={subject === "math" ? "选择或拍摄题目图片" : "OCR 暂不支持语文和英语"}
+          onclick={() => (scanOpen = true)}
+        >
+          <span class="action-mark camera" aria-hidden="true"></span>
+          {subject === "math" ? "拍照录入" : "拍照录入 · 暂不支持"}
         </button>
       </div>
     </div>
@@ -1058,9 +1066,9 @@
               <p>{selected.studentAnswer || "未记录"}</p>
             </div>
             <div>
-              <span>正确答案</span>
+              <span>标准答案</span>
               <p class:restricted={!selected.correctAnswer}>
-                {selected.correctAnswer || "正确答案需进入修正流程查看。"}
+                {selected.correctAnswer || "标准答案需进入修正流程查看。"}
               </p>
             </div>
           </div>
@@ -1088,13 +1096,13 @@
 
           {#if selected.parts?.length}
             <section class="detail-section">
-              <h3>小问</h3>
+              <h3>问题</h3>
               <div class="part-list">
                 {#each selected.parts as part, index}
                   <article>
                     <header>
-                      <strong>{part.label || `小问 ${index + 1}`}</strong>
-                      <span>{TYPE_LABELS[part.answerType || "auto"] || part.answerType}</span>
+                      <strong>{part.label || `问题 ${index + 1}`}</strong>
+                      <span>{answerTypeLabel(part.answerType)}</span>
                     </header>
                     {#if part.prompt}<p>{part.prompt}</p>{/if}
                     <div class="part-answer">
@@ -1189,14 +1197,19 @@
 {#if editorMode}
   <QuestionEditorDialog
     mode={editorMode}
+    subject={subject}
     question={editorQuestion}
     onclose={closeEditor}
     onsaved={handleSaved}
   />
 {/if}
 
-{#if scanOpen}
-  <QuestionScanDialog onclose={() => (scanOpen = false)} onimported={handleImported} />
+{#if scanOpen && subject === "math"}
+  <QuestionScanDialog
+    {subject}
+    onclose={() => (scanOpen = false)}
+    onimported={handleImported}
+  />
 {/if}
 
 {#if tagEditorTarget}
@@ -1404,6 +1417,14 @@
     min-height: 40px;
     padding: 0 16px;
     font-size: 0.84rem;
+  }
+
+  .scan-entry:disabled {
+    border-color: var(--line);
+    color: var(--ink-placeholder);
+    background: var(--paper-deep);
+    cursor: not-allowed;
+    opacity: 1;
   }
 
   .action-mark {

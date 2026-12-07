@@ -37,21 +37,23 @@
   } from "../question-bank";
   import { MAX_TAG_LENGTH, normalizeTagName, validateTagName } from "../question-tags";
   import CandidateBoxEditor, { type CandidateBoxItem } from "./CandidateBoxEditor.svelte";
+  import QuestionCropDialog from "./QuestionCropDialog.svelte";
 
   interface Props {
+    subject: QuestionSubject;
     onclose: () => void;
     onimported: (result: { scanId: number; importedCount: number }) => void;
   }
 
-  let { onclose, onimported }: Props = $props();
+  let { subject, onclose, onimported }: Props = $props();
 
-  type Step = "subject" | "upload" | "processing" | "candidates";
+  type Step = "upload" | "processing" | "candidates";
 
-  let step = $state<Step>("subject");
-  let subject = $state<QuestionSubject | null>(null);
+  let step = $state<Step>("upload");
   let fileInput = $state<HTMLInputElement | null>(null);
   let imageUrl = $state("");
   let attachment = $state<QuestionAttachment | null>(null);
+  let cropAttachment = $state<QuestionAttachment | null>(null);
   let busy = $state(false);
   let status = $state("");
   let error = $state("");
@@ -332,10 +334,10 @@
   function failureTargetLabel(failure: ScanFailure) {
     const target = failure.target;
     if (!target) return "";
-    if (target.partNo) return `小问 ${target.partNo}`;
+    if (target.partNo) return `问题 ${target.partNo}`;
     const field = String(target.field || "");
     const partMatch = field.match(/^parts\[(\d+)\]/);
-    if (partMatch) return `小问 ${Number(partMatch[1]) + 1}`;
+    if (partMatch) return `问题 ${Number(partMatch[1]) + 1}`;
     const fieldLabels: Record<string, string> = {
       text: "题干",
       studentAnswer: "学生答案",
@@ -344,12 +346,12 @@
       suggestedAnswer: "标准答案",
       questionType: "题型",
       region: "原图区域",
-      parts: "小问"
+      parts: "问题"
     };
     if (fieldLabels[field]) return fieldLabels[field];
-    if (field.startsWith("parts[")) return "小问";
+    if (field.startsWith("parts[")) return "问题";
     if (target.scope === "candidate") return "整道候选题";
-    if (target.scope === "part") return "小问";
+    if (target.scope === "part") return "问题";
     return "";
   }
 
@@ -419,6 +421,7 @@
     revokeImage();
     imageUrl = "";
     attachment = null;
+    cropAttachment = null;
     scan = null;
     scanStage = "";
     scanPercent = 0;
@@ -427,16 +430,6 @@
     candidatePhase = "regions";
     error = "";
     status = "";
-  }
-
-  function chooseSubject(value: QuestionSubject) {
-    if (value !== "math") {
-      error = "语文和英语 OCR 暂未开放，请先使用数学。";
-      return;
-    }
-    subject = value;
-    step = "upload";
-    error = "";
   }
 
   function chooseFile() {
@@ -468,7 +461,11 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file || !subject) return;
+    if (!file) return;
+    if (subject !== "math") {
+      error = "OCR 暂仅支持数学，语文和英语请使用手工录入。";
+      return;
+    }
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
       error = "仅支持 JPG、PNG 或 WebP 图片";
       return;
@@ -490,7 +487,10 @@
     try {
       const uploaded = await uploadQuestionImage(file, "question");
       attachment = uploaded;
-      await startScan(uploaded);
+      cropAttachment = uploaded;
+      step = "upload";
+      status = "图片已上传，请确认裁剪范围。";
+      error = "";
     } catch (cause) {
       error = describeScanFailure(cause);
       step = "upload";
@@ -500,8 +500,72 @@
     }
   }
 
+  function swapImageToAttachment(uploaded: QuestionAttachment) {
+    revokeImage();
+    imageUrl = uploaded.displayUrl || uploaded.url;
+  }
+
+  async function cancelPendingCrop() {
+    const pending = cropAttachment;
+    if (!pending) return;
+    cropAttachment = null;
+    try {
+      await deleteAttachment(pending.id);
+      attachment = null;
+      revokeImage();
+      imageUrl = "";
+      step = "upload";
+      status = "";
+      error = "";
+    } catch (cause) {
+      attachment = pending;
+      error =
+        cause instanceof Error
+          ? `附件清理失败：${cause.message}`
+          : "附件清理失败，请重新选择图片。";
+      step = "upload";
+    }
+  }
+
+  async function runScan(uploaded: QuestionAttachment) {
+    step = "processing";
+    busy = true;
+    error = "";
+    scan = null;
+    scanPercent = 0;
+    scanStage = "upload";
+    status = "正在创建扫描任务…";
+    startBusyClock();
+    try {
+      await startScan(uploaded);
+    } catch (cause) {
+      step = "processing";
+      error = describeScanFailure(cause);
+    } finally {
+      busy = false;
+      stopBusyClock();
+    }
+  }
+
+  function confirmFullImage() {
+    if (!attachment) return;
+    cropAttachment = null;
+    void runScan(attachment);
+  }
+
+  function confirmCroppedImage(updated: QuestionAttachment) {
+    attachment = updated;
+    cropAttachment = null;
+    swapImageToAttachment(updated);
+    void runScan(updated);
+  }
+
+  function retryScan() {
+    if (!attachment || busy) return;
+    void runScan(attachment);
+  }
+
   async function startScan(uploaded: QuestionAttachment) {
-    if (!subject) return;
     status = "正在创建扫描任务…";
     scanStage = "queued";
     const created = await createScan({
@@ -513,7 +577,7 @@
     scanStage = created.status;
     const result = await trackScan(created.scanId, created.statusUrl);
     if (!result || result.status === "failed" || result.status === "cancelled") {
-      step = result ? "processing" : "upload";
+      step = "processing";
       return;
     }
     step = "candidates";
@@ -801,7 +865,7 @@
   function addPartToCandidate() {
     if (!candidateEdit) return;
     if (candidateEdit.parts.length >= 20) {
-      error = "小问最多 20 个。";
+      error = "问题最多 20 个。";
       return;
     }
     candidateEdit = {
@@ -1365,32 +1429,7 @@
     </header>
 
     <div class="scan-body">
-      {#if step === "subject"}
-        <div class="subject-step">
-          <div class="subject-step-copy">
-            <span class="step-number">1</span>
-            <div>
-              <h3>先选择这次要录入的学科</h3>
-              <p>学科会随 OCR、题框确认和候选导入一起提交，创建后不能更改。</p>
-            </div>
-          </div>
-          <div class="subject-grid">
-            <button type="button" class="subject-choice math" onclick={() => chooseSubject("math")}>
-              <strong>数学</strong>
-              <span>OCR 已开放</span>
-            </button>
-            <button type="button" class="subject-choice" disabled>
-              <strong>语文</strong>
-              <span>OCR 暂未开放</span>
-            </button>
-            <button type="button" class="subject-choice" disabled>
-              <strong>英语</strong>
-              <span>OCR 暂未开放</span>
-            </button>
-          </div>
-          {#if error}<p class="scan-error" role="alert">{error}</p>{/if}
-        </div>
-      {:else if step === "upload"}
+      {#if step === "upload"}
         <button type="button" class="upload-zone" onclick={chooseFile}>
           <span class="upload-mark" aria-hidden="true">＋</span>
           <strong>选择或拍摄一张作业页</strong>
@@ -1469,12 +1508,20 @@
         {#if error}
           <p class="scan-error" role="alert">{error}</p>
           <div class="error-actions">
+            {#if attachment}
+              <button
+                type="button"
+                class="primary-button compact"
+                disabled={busy}
+                onclick={retryScan}
+              >重试识别</button>
+            {/if}
             <button
               type="button"
               class="secondary-button compact"
               disabled={busy}
               onclick={() => resetToUpload(true)}
-            >重新上传图片</button>
+            >重新选择图片</button>
           </div>
         {/if}
       {:else if step === "candidates" && scan}
@@ -1991,7 +2038,7 @@
               <section class="detail-parts">
                 <header>
                   <div>
-                    <h4>小问</h4>
+                    <h4>问题</h4>
                     <p>逐题分析后可直接修正，保存会标记为用户已修改并回到待确认。</p>
                   </div>
                   <button
@@ -1999,12 +2046,12 @@
                     class="text-button"
                     disabled={busy || candidateEdit.parts.length >= 20}
                     onclick={addPartToCandidate}
-                  >添加小问</button>
+                  >添加问题</button>
                 </header>
                 {#each candidateEdit.parts as part, index (part.key)}
                   <article class="candidate-part" data-scan-part={index + 1}>
                     <div class="candidate-part-head">
-                      <strong>小问 {index + 1}</strong>
+                      <strong>问题 {index + 1}</strong>
                       <button
                         type="button"
                         class="text-button danger"
@@ -2031,7 +2078,7 @@
                       </label>
                     </div>
                     <label class="field">
-                      <span>小问题干 / 提示</span>
+                      <span>问题题干 / 提示</span>
                       <textarea bind:value={part.prompt} rows="2" maxlength="2000"></textarea>
                     </label>
                     <label class="field">
@@ -2040,7 +2087,7 @@
                     </label>
                   </article>
                 {:else}
-                  <p class="parts-empty">暂无小问；多题扫描需要先逐题分析。</p>
+                  <p class="parts-empty">暂无问题；多题扫描需要先逐题分析。</p>
                 {/each}
               </section>
 
@@ -2070,7 +2117,7 @@
                         : "确认这道候选题"}</button>
               </div>
               {#if reviewStatusOf(selectedCandidate) !== "confirmed" && !blockersOf(selectedCandidate).length}
-                <p class="confirm-hint">修改题干或小问后需要重新确认；未确认的候选题不能导入。</p>
+                <p class="confirm-hint">修改题干或问题后需要重新确认；未确认的候选题不能导入。</p>
               {/if}
             {:else}
               <div class="candidate-empty">在左侧选择一道候选查看详情。</div>
@@ -2196,6 +2243,17 @@
   </section>
 </div>
 
+{#if cropAttachment}
+  <QuestionCropDialog
+    attachment={cropAttachment}
+    confirmLabel="保存裁剪并识别"
+    allowFullImage
+    oncancel={cancelPendingCrop}
+    onsaved={confirmCroppedImage}
+    onusefull={confirmFullImage}
+  />
+{/if}
+
 <input
   bind:this={fileInput}
   class="visually-hidden"
@@ -2273,92 +2331,6 @@
     gap: 12px;
     overflow-y: auto;
     padding: 14px 20px 16px;
-  }
-
-  .subject-step {
-    display: flex;
-    min-height: 420px;
-    flex-direction: column;
-    justify-content: center;
-    gap: 24px;
-    padding: 12px;
-  }
-
-  .subject-step-copy {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .step-number {
-    display: grid;
-    flex: none;
-    width: 28px;
-    height: 28px;
-    place-items: center;
-    border-radius: 999px;
-    color: var(--math-ink);
-    background: var(--math-pale);
-    font-size: 0.8rem;
-    font-weight: 800;
-  }
-
-  .subject-step h3 {
-    margin: 0;
-    font-size: 1.08rem;
-  }
-
-  .subject-step p {
-    margin: 4px 0 0;
-    color: var(--ink-soft);
-    font-size: 0.8rem;
-  }
-
-  .subject-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-  }
-
-  .subject-choice {
-    display: flex;
-    min-height: 116px;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 4px;
-    padding: 18px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    color: var(--ink);
-    background: #fffdf9;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .subject-choice.math {
-    border-color: rgba(31, 111, 166, 0.28);
-    background: var(--math-pale);
-  }
-
-  .subject-choice.math:hover {
-    border-color: var(--math-ink);
-  }
-
-  .subject-choice:disabled {
-    color: var(--ink-soft);
-    background: var(--paper-deep);
-    cursor: not-allowed;
-    opacity: 0.76;
-  }
-
-  .subject-choice strong {
-    font-size: 1.02rem;
-  }
-
-  .subject-choice span {
-    color: var(--ink-soft);
-    font-size: 0.76rem;
   }
 
   .upload-zone {
@@ -3114,18 +3086,6 @@
     .scan-foot {
       padding-right: 14px;
       padding-left: 14px;
-    }
-
-    .subject-step {
-      min-height: 0;
-    }
-
-    .subject-grid {
-      grid-template-columns: 1fr;
-    }
-
-    .subject-choice {
-      min-height: 68px;
     }
 
     .box-toolbar {

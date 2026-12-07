@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import QuestionImageManager from "./QuestionImageManager.svelte";
   import {
     ANSWER_TYPES,
@@ -33,9 +33,16 @@
     validateTagName,
     type TagSummary
   } from "../question-tags";
+  import {
+    emptyQuestionEditorErrors,
+    hasQuestionEditorErrors,
+    validateQuestionEditor,
+    type QuestionEditorFieldErrors
+  } from "../question-editor-validation";
 
   interface Props {
     mode: "create" | "edit";
+    subject: QuestionSubject;
     question?: QuestionRecord | null;
     onclose: () => void;
     onsaved: (result: {
@@ -48,7 +55,7 @@
     }) => void;
   }
 
-  let { mode, question = null, onclose, onsaved }: Props = $props();
+  let { mode, subject: pageSubject, question = null, onclose, onsaved }: Props = $props();
 
   type EditablePart = Omit<QuestionPartInput, "acceptedAnswers"> & {
     key: string;
@@ -65,6 +72,10 @@
   let expired = $state(false);
   let submitting = $state(false);
   let formError = $state("");
+  let fieldErrors = $state<QuestionEditorFieldErrors>(emptyQuestionEditorErrors());
+  let optionError = $state("");
+  let partLimitError = $state("");
+  let tagError = $state("");
   let saveNotice = $state("");
   let saveResult = $state<{
     changedFields: string[];
@@ -72,8 +83,10 @@
     revision?: number;
   } | null>(null);
 
-  let subject = $state<QuestionSubject | "">(
-    mode === "edit" ? (question?.subject ?? "") : ""
+  let subject = $state<QuestionSubject>(
+    untrack(() =>
+      mode === "edit" ? (question?.subject ?? pageSubject) : pageSubject
+    )
   );
   let questionType = $state<QuestionType>("general");
   let calculationLayout = $state<CalculationLayout | null>(null);
@@ -136,20 +149,22 @@
   function changeQuestionType(next: QuestionType) {
     questionType = next;
     if (!supportsCalculationLayout(next)) calculationLayout = null;
+    clearFieldError("calculationLayout");
     if (next === "single_choice" || next === "multiple_choice") ensureOptions();
   }
 
   function addOption() {
     if (options.length >= 12) {
-      formError = "选项最多 12 个";
+      optionError = "选项最多 12 个";
       return;
     }
+    optionError = "";
     options = [...options, newOption(options.length)];
   }
 
   function removeOption(index: number) {
     options = options.filter((_, optionIndex) => optionIndex !== index);
-    formError = "";
+    optionError = "";
   }
 
   function partAnswersText(part: QuestionPart) {
@@ -250,19 +265,19 @@
   });
 
   function addTag(value: string) {
-    formError = "";
+    tagError = "";
     const problem = validateTagName(value);
     if (problem) {
-      formError = problem;
+      tagError = problem;
       return;
     }
     if (tags.length >= MAX_QUESTION_TAGS) {
-      formError = `最多 ${MAX_QUESTION_TAGS} 个标签`;
+      tagError = `最多 ${MAX_QUESTION_TAGS} 个标签`;
       return;
     }
     const name = normalizeTagName(value);
     if (isDuplicateTag(tags, name)) {
-      formError = "这个标签已经添加了";
+      tagError = "这个标签已经添加了";
       return;
     }
     tags = [...tags, name];
@@ -282,39 +297,88 @@
 
   function addPart() {
     if (parts.length >= 20) {
-      formError = "小问最多 20 个";
+      partLimitError = "问题最多 20 个";
       return;
     }
+    partLimitError = "";
     parts = [...parts, newPart(parts.length)];
+    clearFieldError("correctAnswer");
+    clearFieldError("parts");
   }
 
   function removePart(index: number) {
     parts = parts.filter((_, partIndex) => partIndex !== index);
-    formError = "";
+    partLimitError = "";
+  }
+
+  type FieldName = "questionText" | "attachments" | "correctAnswer" | "parts" | "calculationLayout";
+
+  function clearFieldError(field: FieldName) {
+    if (!fieldErrors[field]) return;
+    fieldErrors = { ...fieldErrors, [field]: "" };
+  }
+
+  function clearQuestionGroupErrors() {
+    clearFieldError("questionText");
+    clearFieldError("attachments");
+  }
+
+  function clearAnswerGroupErrors() {
+    clearFieldError("correctAnswer");
+    clearFieldError("parts");
+  }
+
+  function clearPartAnswerError(key: string) {
+    if (!fieldErrors.partAnswers[key]) return;
+    const next = { ...fieldErrors.partAnswers };
+    delete next[key];
+    fieldErrors = { ...fieldErrors, partAnswers: next };
+  }
+
+  function firstInvalidField() {
+    const directOrder: FieldName[] = [
+      "calculationLayout",
+      "questionText",
+      "attachments",
+      "correctAnswer",
+      "parts"
+    ];
+    return (
+      directOrder.find((field) => fieldErrors[field]) ||
+      Object.keys(fieldErrors.partAnswers)[0] ||
+      ""
+    );
+  }
+
+  function focusField(field: string) {
+    if (!field) return;
+    const selector = field.startsWith("part:")
+      ? `[data-editor-part="${field.slice(5)}"] textarea`
+      : `[data-editor-field="${field}"]`;
+    const node = document.querySelector<HTMLElement>(selector);
+    node?.focus();
+    node?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
   function validate() {
-    if (!subject) return "请先选择学科";
-    if (isCalculation && !calculationLayout) return "计算题需要选择计算形式";
-    if (!questionText.trim() && attachments.length === 0) {
-      return "题目文字和图片至少填写一项";
-    }
-    if (!correctAnswer.trim() && parts.length === 0) {
-      return "正确答案和小问至少填写一项";
-    }
-    if (parts.length > 20) return "小问最多 20 个";
-    for (const [index, part] of parts.entries()) {
-      const answers = part.acceptedAnswersText
-        .split(/\n|；|;/)
-        .map((value) => value.trim())
-        .filter(Boolean);
-      if (!answers.length) return `第 ${index + 1} 个小问需要填写标准答案`;
-    }
-    if (attachments.length > 6) return "题目图片最多 6 张";
+    fieldErrors = validateQuestionEditor({
+      questionText,
+      attachmentCount: attachments.length,
+      correctAnswer,
+      parts,
+      calculationLayoutRequired: isCalculation,
+      calculationLayout
+    });
     if (isChoice && (!original || choiceOptionsChanged())) {
-      return "后端选择题选项保存接口尚未提供，当前不能保存选择题";
+      optionError = "当前接口暂不支持保存选项修改";
     }
-    return "";
+    const first = firstInvalidField();
+    if (first) {
+      focusField(first);
+      return false;
+    }
+    if (isChoice && (!original || choiceOptionsChanged())) return false;
+    return !hasQuestionEditorErrors(fieldErrors);
   }
 
   function normalizedParts(): QuestionPartInput[] {
@@ -405,14 +469,11 @@
   }
 
   async function saveNew() {
-    const validation = validate();
-    if (validation) {
-      formError = validation;
-      return;
-    }
+    formError = "";
+    saveNotice = "";
+    if (!validate()) return;
     if (!subject) return;
     submitting = true;
-    formError = "";
     try {
       const payload = {
         subject,
@@ -423,7 +484,7 @@
         ),
         question: questionText.trim(),
         studentAnswer: studentAnswer.trim(),
-        correctAnswer: correctAnswer.trim(),
+        correctAnswer: correctAnswer.trim() || undefined,
         analysis: analysis.trim(),
         knowledgePoint: knowledgePoint.trim(),
         errorType: errorType.trim(),
@@ -454,20 +515,16 @@
 
   async function saveEdit() {
     if (!question || !original) return;
+    formError = "";
+    saveNotice = "";
     const payload = buildUpdatePayload();
     const tagsChanged = JSON.stringify([...tags].sort()) !== JSON.stringify([...(original.tags || [])].sort());
     if (!Object.keys(payload).length && !tagsChanged) {
-      formError = "没有需要保存的修改";
+      saveNotice = "没有需要保存的修改";
       return;
     }
-    const validation = validate();
-    if (validation) {
-      formError = validation;
-      return;
-    }
+    if (!validate()) return;
     submitting = true;
-    formError = "";
-    saveNotice = "";
     try {
       let changedFields: string[] = [];
       let learningReset = false;
@@ -531,7 +588,7 @@
       {
         question: "题干",
         studentAnswer: "学生答案",
-        correctAnswer: "正确答案",
+        correctAnswer: "标准答案",
         analysis: "解析",
         knowledgePoint: "知识点",
         curriculumPointId: "知识点目录",
@@ -541,7 +598,7 @@
         calculationLayout: "计算形式",
         attachments: "附件",
         attachmentIds: "附件",
-        parts: "小问",
+        parts: "问题",
         options: "选项"
       } as Record<string, string>
     )[value] || value;
@@ -610,44 +667,21 @@
           </div>
         </div>
       {:else}
-        {#if mode === "create"}
-          <div class="subject-picker">
-            <label for="editor-subject">学科 <span>必选</span></label>
-            <div class="subject-options" role="radiogroup" aria-label="选择题库学科">
-              {#each [
-                ["math", "数学"],
-                ["chinese", "语文"],
-                ["english", "英语"]
-              ] as [value, label]}
-                <button
-                  type="button"
-                  class:active={subject === value}
-                  role="radio"
-                  aria-checked={subject === value}
-                  onclick={() => {
-                    subject = value as QuestionSubject;
-                    if (subject !== "math") changeQuestionType("general");
-                  }}
-                >{label}</button>
-              {/each}
-            </div>
-            <p>学科由本次录入显式确定，创建后不能修改。</p>
-          </div>
-        {:else}
-          <div class="subject-readonly">
-            <span>学科</span>
-            <strong>{subject === "math" ? "数学" : subject === "chinese" ? "语文" : "英语"}</strong>
-            <small>学科不可修改</small>
-          </div>
-        {/if}
+        <div class="subject-readonly">
+          <span>当前学科</span>
+          <strong>{subject === "math" ? "数学" : subject === "chinese" ? "语文" : "英语"}</strong>
+          <small>{mode === "edit" ? "题目原学科" : "来自题库当前学科"}</small>
+        </div>
 
         <div class="field-row two">
           <label class="field">
             <span>题型</span>
             <select
               value={questionType}
-              onchange={(event) =>
-                changeQuestionType(event.currentTarget.value as QuestionType)}
+              onchange={(event) => {
+                changeQuestionType(event.currentTarget.value as QuestionType);
+                clearFieldError("calculationLayout");
+              }}
             >
               {#each typeOptions as option}
                 <option value={option.value}>{option.label}</option>
@@ -661,57 +695,76 @@
         </div>
 
         {#if isCalculation}
-          <label class="field">
-            <span>计算形式 <em>必选</em></span>
+          <label class="field" class:invalid={Boolean(fieldErrors.calculationLayout)}>
+            <span>计算形式 <b class="required-mark" aria-hidden="true">*</b></span>
             <select
+              data-editor-field="calculationLayout"
+              aria-invalid={Boolean(fieldErrors.calculationLayout)}
+              aria-describedby={fieldErrors.calculationLayout ? "editor-calculation-error" : undefined}
               value={calculationLayout ?? ""}
-              onchange={(event) =>
+              onchange={(event) => {
                 calculationLayout =
-                  (event.currentTarget.value as CalculationLayout) || null}
+                  (event.currentTarget.value as CalculationLayout) || null;
+                clearFieldError("calculationLayout");
+              }}
             >
               <option value="">请选择横式、竖式或脱式</option>
               {#each CALCULATION_LAYOUTS as layout}
                 <option value={layout.value}>{layout.label}</option>
               {/each}
             </select>
+            {#if fieldErrors.calculationLayout}
+              <small id="editor-calculation-error" class="field-error">{fieldErrors.calculationLayout}</small>
+            {/if}
           </label>
         {/if}
 
-        <div class="field-row two">
-          <label class="field">
-            <span>错因</span>
-            <input bind:value={errorType} maxlength="100" placeholder="如：单位“1”找错" />
-          </label>
-          <div class="field field-hint">
-            <span>录入提示</span>
-            <p>题干和图片至少一项；正确答案和小问至少一项。</p>
-          </div>
-        </div>
-
         <label class="field">
-          <span>{isCalculation ? "算式" : questionType === "word_problem" ? "完整题干" : "题干"}</span>
+          <span>错因</span>
+          <input bind:value={errorType} maxlength="100" placeholder="如：单位“1”找错" />
+        </label>
+
+        <label class="field" class:invalid={Boolean(fieldErrors.questionText)}>
+          <span>
+            {isCalculation ? "算式" : questionType === "word_problem" ? "完整题干" : "题干"}
+            <b class="required-mark" aria-hidden="true">*</b>
+          </span>
           <textarea
+            data-editor-field="questionText"
             bind:value={questionText}
+            aria-invalid={Boolean(fieldErrors.questionText)}
+            aria-describedby={fieldErrors.questionText ? "editor-question-error" : undefined}
+            oninput={() => clearQuestionGroupErrors()}
             rows="3"
             maxlength="3000"
             placeholder={isCalculation ? "输入算式摘要" : "输入完整题目，长文本会自动换行"}
           ></textarea>
+          {#if fieldErrors.questionText}
+            <small id="editor-question-error" class="field-error">{fieldErrors.questionText}</small>
+          {/if}
           <small>{questionText.length} / 3000</small>
         </label>
 
         <div class="field-row two">
-          <label class="field">
-            <span>{isCalculation ? "学生最终答案" : "学生答案"}</span>
-            <textarea bind:value={studentAnswer} rows="2" maxlength="1000"></textarea>
-          </label>
-          <label class="field">
-            <span>{isCalculation ? "正确最终答案" : "正确答案"}</span>
+          <label class="field" class:invalid={Boolean(fieldErrors.correctAnswer)}>
+            <span>标准答案 <b class="required-mark" aria-hidden="true">*</b></span>
             <textarea
+              data-editor-field="correctAnswer"
               bind:value={correctAnswer}
+              aria-invalid={Boolean(fieldErrors.correctAnswer)}
+              aria-describedby={fieldErrors.correctAnswer ? "editor-correct-answer-error" : undefined}
+              oninput={() => clearAnswerGroupErrors()}
               rows="2"
               maxlength="1000"
               placeholder="等价答案可用中文分号分隔"
             ></textarea>
+            {#if fieldErrors.correctAnswer}
+              <small id="editor-correct-answer-error" class="field-error">{fieldErrors.correctAnswer}</small>
+            {/if}
+          </label>
+          <label class="field">
+            <span>学生答案</span>
+            <textarea bind:value={studentAnswer} rows="2" maxlength="1000"></textarea>
           </label>
         </div>
 
@@ -762,20 +815,32 @@
                 </div>
               {/each}
             </div>
+            {#if optionError}
+              <p class="inline-error" role="alert">{optionError}</p>
+            {/if}
             <p class="parts-empty">
-              正确答案填写选项标号{questionType === "multiple_choice" ? "，多个答案用分号分隔" : "，单选只能填写一个"}。
+              标准答案填写选项标号{questionType === "multiple_choice" ? "，多个答案用分号分隔" : "，单选只能填写一个"}。
             </p>
           </section>
         {/if}
 
-        <section class="form-section">
+        <div
+          class="form-section"
+          class:invalid={Boolean(fieldErrors.parts)}
+          data-editor-field="parts"
+          aria-invalid={Boolean(fieldErrors.parts)}
+          tabindex="-1"
+        >
           <header>
             <div>
-              <h3>{questionType === "fill_blank" ? "空位" : "小问"}</h3>
+              <h3>
+                {questionType === "fill_blank" ? "空位" : "问题"}
+                <b class="required-mark" aria-hidden="true">*</b>
+              </h3>
               <p>
                 {questionType === "fill_blank"
                   ? "每个空位单独填写提示、学生答案和标准答案。"
-                  : "可添加多个小问，每行填写一个可接受的标准答案。"}
+                  : "可添加多个问题，每行填写一个可接受的标准答案。"}
               </p>
             </div>
             <button
@@ -783,15 +848,19 @@
               class="secondary-button compact"
               disabled={submitting || parts.length >= 20}
               onclick={addPart}
-            >{questionType === "fill_blank" ? "添加空位" : "添加小问"}</button>
+            >{questionType === "fill_blank" ? "添加空位" : "添加问题"}</button>
           </header>
 
           {#if parts.length}
             <div class="parts-list">
               {#each parts as part, index (part.key)}
-                <article class="part-card">
+                <article
+                  class="part-card"
+                  class:invalid={Boolean(fieldErrors.partAnswers[part.key])}
+                  data-editor-part={part.key}
+                >
                   <header>
-                    <strong>{questionType === "fill_blank" ? "第" : "小问"} {index + 1}{questionType === "fill_blank" ? "空" : ""}</strong>
+                    <strong>{questionType === "fill_blank" ? "第" : "问题"} {index + 1}{questionType === "fill_blank" ? "空" : ""}</strong>
                     <button
                       type="button"
                       class="text-danger"
@@ -818,30 +887,49 @@
                     </label>
                   </div>
                   <label class="field">
-                    <span>提示 / 小问题干</span>
+                    <span>提示 / 问题题干</span>
                     <textarea bind:value={part.prompt} rows="2" maxlength="2000"></textarea>
                   </label>
-                  <label class="field">
-                    <span>标准答案</span>
+                  <label class="field" class:invalid={Boolean(fieldErrors.partAnswers[part.key])}>
+                    <span>标准答案 <b class="required-mark" aria-hidden="true">*</b></span>
                     <textarea
                       bind:value={part.acceptedAnswersText}
+                      aria-invalid={Boolean(fieldErrors.partAnswers[part.key])}
+                      aria-describedby={fieldErrors.partAnswers[part.key] ? `editor-part-error-${part.key}` : undefined}
+                      oninput={() => clearPartAnswerError(part.key)}
                       rows="2"
                       placeholder="每行一个可接受答案"
                     ></textarea>
+                    {#if fieldErrors.partAnswers[part.key]}
+                      <small id={`editor-part-error-${part.key}`} class="field-error">
+                        {fieldErrors.partAnswers[part.key]}
+                      </small>
+                    {/if}
                   </label>
                 </article>
               {/each}
             </div>
           {:else}
-            <p class="parts-empty">还没有小问。只有正确答案时可以不添加。</p>
+            <p class="parts-empty">还没有问题。只有标准答案时可以不添加。</p>
           {/if}
-        </section>
+          {#if partLimitError}
+            <p class="inline-error" role="alert">{partLimitError}</p>
+          {:else if fieldErrors.parts}
+            <p class="inline-error" role="alert">{fieldErrors.parts}</p>
+          {/if}
+        </div>
 
-        <section class="form-section">
+        <div
+          class="form-section"
+          class:invalid={Boolean(fieldErrors.attachments)}
+          data-editor-field="attachments"
+          aria-invalid={Boolean(fieldErrors.attachments)}
+          tabindex="-1"
+        >
           <header>
             <div>
-              <h3>题目图片</h3>
-              <p>上传后可裁剪；删除会立即同步当前附件列表。</p>
+              <h3>题目图片 <b class="required-mark" aria-hidden="true">*</b></h3>
+              <p>上传后立即裁剪；删除会立即同步当前附件列表。</p>
             </div>
           </header>
           <QuestionImageManager
@@ -850,11 +938,13 @@
             disabled={submitting}
             onchange={(next) => {
               attachments = next;
-              formError = "";
+              clearQuestionGroupErrors();
             }}
-            onerror={(message) => (formError = message)}
           />
-        </section>
+          {#if fieldErrors.attachments}
+            <p class="inline-error" role="alert">{fieldErrors.attachments}</p>
+          {/if}
+        </div>
 
         <section class="form-section">
           <header>
@@ -881,9 +971,12 @@
             <input
               bind:value={tagDraft}
               type="text"
-              placeholder={subject ? "输入标签后回车添加" : "请先选择学科"}
-              disabled={!subject || tags.length >= MAX_QUESTION_TAGS}
+              placeholder="输入标签后回车添加"
+              disabled={tags.length >= MAX_QUESTION_TAGS}
+              aria-invalid={Boolean(tagError)}
+              aria-describedby={tagError ? "editor-tag-error" : undefined}
               onkeydown={handleTagKeydown}
+              oninput={() => (tagError = "")}
             />
             {#if tagSuggestions.length}
               <div class="tag-suggestions">
@@ -896,6 +989,9 @@
               </div>
             {/if}
           </div>
+          {#if tagError}
+            <p id="editor-tag-error" class="inline-error" role="alert">{tagError}</p>
+          {/if}
         </section>
 
         {#if formError}
@@ -1004,57 +1100,6 @@
     padding: 14px 20px 18px;
   }
 
-  .subject-picker {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 14px;
-    padding: 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: #fffdf9;
-  }
-
-  .subject-picker label {
-    font-size: 0.82rem;
-    font-weight: 700;
-  }
-
-  .subject-picker label span {
-    color: #a34a3b;
-    font-size: 0.7rem;
-  }
-
-  .subject-options {
-    display: flex;
-    gap: 6px;
-  }
-
-  .subject-options button {
-    min-height: 34px;
-    padding: 0 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    color: var(--ink-soft);
-    background: #fff;
-    font-size: 0.8rem;
-    cursor: pointer;
-  }
-
-  .subject-options button.active {
-    border-color: rgba(31, 111, 166, 0.28);
-    color: var(--math-ink);
-    background: var(--math-pale);
-    font-weight: 700;
-  }
-
-  .subject-picker p {
-    flex-basis: 100%;
-    margin: 0;
-    color: var(--ink-soft);
-    font-size: 0.72rem;
-  }
-
   .subject-readonly {
     display: flex;
     align-items: center;
@@ -1143,14 +1188,45 @@
     font-size: 0.68rem;
   }
 
-  .field-hint p {
-    min-height: 38px;
-    margin: 0;
-    padding: 8px 10px;
+  .required-mark {
+    color: #b94c3d;
+    font-weight: 800;
+  }
+
+  .field.invalid select,
+  .field.invalid textarea {
+    border-color: #c95f50;
+    background: #fff7f5;
+    box-shadow: 0 0 0 2px rgba(201, 95, 80, 0.08);
+  }
+
+  .field .field-error {
+    align-self: flex-start;
+    color: #a34a3b;
+    font-size: 0.72rem;
+  }
+
+  .form-section.invalid {
+    margin: 0 -8px;
+    padding: 12px 8px 9px;
     border-radius: var(--radius-sm);
-    color: var(--ink-soft);
-    background: var(--paper-deep);
-    font-size: 0.75rem;
+    background: #fff7f5;
+  }
+
+  .form-section:focus {
+    outline: 3px solid rgba(201, 95, 80, 0.16);
+    outline-offset: 2px;
+  }
+
+  .part-card.invalid {
+    border-color: #c95f50;
+    background: #fff7f5;
+  }
+
+  .inline-error {
+    margin: 0;
+    color: #a34a3b;
+    font-size: 0.74rem;
   }
 
   .form-section {
@@ -1476,9 +1552,5 @@
       flex: 1;
     }
 
-    .subject-picker {
-      align-items: flex-start;
-      flex-direction: column;
-    }
   }
 </style>

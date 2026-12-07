@@ -1,5 +1,7 @@
 import { api, apiBase, apiDetailed } from "./api";
 import type { QuestionSubject } from "./question-tags";
+import type { AnswerType } from "./question-answer-types";
+import { normalizeScanCreation } from "./question-scan-response";
 import {
   type CalculationLayout,
   type QuestionGroupType,
@@ -23,6 +25,7 @@ export {
   type QuestionGroupType,
   type QuestionType
 } from "./question-types";
+export { ANSWER_TYPES, answerTypeLabel, type AnswerType } from "./question-answer-types";
 
 export const QUESTION_SUBJECTS: Array<{
   value: QuestionSubject;
@@ -32,17 +35,6 @@ export const QUESTION_SUBJECTS: Array<{
   { value: "math", label: "数学", shortLabel: "数学" },
   { value: "chinese", label: "语文", shortLabel: "语文" },
   { value: "english", label: "英语", shortLabel: "英语" }
-];
-
-export type AnswerType = "auto" | "text" | "number" | "fraction" | "percent" | "ratio";
-
-export const ANSWER_TYPES: Array<{ value: AnswerType; label: string }> = [
-  { value: "auto", label: "自动判断" },
-  { value: "text", label: "文字" },
-  { value: "number", label: "数值" },
-  { value: "fraction", label: "分数" },
-  { value: "percent", label: "百分数" },
-  { value: "ratio", label: "比" }
 ];
 
 export const QUESTION_STATUS_LABELS: Record<string, string> = {
@@ -670,8 +662,7 @@ export function getScan(id: number): Promise<QuestionScan> {
 }
 
 /**
- * 创建扫描任务。服务端为异步：202 + { scanId, status, statusUrl }，
- * 默认使用 Idempotency-Key 防止重复建单。
+ * 创建扫描任务。兼容 OpenAPI 返回的扫描对象和旧版 { scanId } 响应。
  */
 export async function createScan(
   body: {
@@ -681,7 +672,7 @@ export async function createScan(
   },
   idempotencyKey: string = createIdempotencyKey()
 ): Promise<{ scanId: number; status: ScanStatus; statusUrl?: string; httpStatus: number }> {
-  const result = await apiDetailed<{ scanId?: number; status?: ScanStatus; statusUrl?: string }>(
+  const result = await apiDetailed<unknown>(
     "/questions/scans",
     {
       method: "POST",
@@ -689,17 +680,17 @@ export async function createScan(
       body: JSON.stringify(body)
     }
   );
-  const scanId = result.data?.scanId;
-  if (typeof scanId !== "number") {
+  const creation = normalizeScanCreation(result.data);
+  if (!creation) {
     throw Object.assign(new Error("扫描任务创建失败：服务端没有返回 scanId。"), {
       code: "SCAN_ID_MISSING",
       status: result.status
     });
   }
   return {
-    scanId,
-    status: result.data?.status ?? "queued",
-    statusUrl: result.data?.statusUrl,
+    scanId: creation.scanId,
+    status: creation.status as ScanStatus,
+    statusUrl: creation.statusUrl,
     httpStatus: result.status
   };
 }
