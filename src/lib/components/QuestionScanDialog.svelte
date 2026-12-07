@@ -36,6 +36,10 @@
     type ScanRegion
   } from "../question-bank";
   import { MAX_TAG_LENGTH, normalizeTagName, validateTagName } from "../question-tags";
+  import {
+    candidateSolutionDraft,
+    normalizedSolutionSteps
+  } from "../question-solution";
   import CandidateBoxEditor, { type CandidateBoxItem } from "./CandidateBoxEditor.svelte";
   import QuestionCropDialog from "./QuestionCropDialog.svelte";
 
@@ -101,7 +105,12 @@
     questionType: QuestionType;
     calculationLayout: CalculationLayout | null;
     studentAnswer: string;
-    suggestedAnswer: string;
+    solutionThought: string;
+    solutionSteps: Array<{
+      key: string;
+      text: string;
+    }>;
+    answer: string;
     options: Array<{
       key: string;
       label: string;
@@ -121,6 +130,7 @@
   let selectedCandidate = $derived(
     scan?.candidates.find((candidate) => candidate.id === selectedCandidateId) || null
   );
+  let solutionPendingNow = $derived(Boolean(selectedCandidate?.solutionPending));
   let selectedCount = $derived(
     scan?.candidates.filter((candidate) => candidate.selected).length || 0
   );
@@ -340,6 +350,11 @@
     if (partMatch) return `问题 ${Number(partMatch[1]) + 1}`;
     const fieldLabels: Record<string, string> = {
       text: "题干",
+      answer: "最终答案",
+      solutionThought: "解题思路",
+      solution_thought: "解题思路",
+      solutionSteps: "解题步骤",
+      solution_steps: "解题步骤",
       studentAnswer: "学生答案",
       student_answer: "学生答案",
       suggested_answer: "标准答案",
@@ -802,13 +817,19 @@
       candidateEdit = null;
       return;
     }
+    const solution = candidateSolutionDraft(candidate);
     candidateEdit = {
       id: candidate.id,
       text: candidate.text || "",
       questionType: candidate.questionType || "general",
       calculationLayout: candidate.calculationLayout || null,
       studentAnswer: candidate.studentAnswer || "",
-      suggestedAnswer: candidate.suggestedAnswer || "",
+      solutionThought: solution.solutionThought,
+      solutionSteps: solution.solutionSteps.map((step, index) => ({
+        key: `${candidate.id}-solution-step-${index}`,
+        text: step
+      })),
+      answer: solution.answer,
       options: (candidate.options || []).map((option, index) => ({
         key: `${candidate.id}-option-${index}`,
         label: option.label || String.fromCharCode(65 + index),
@@ -885,6 +906,39 @@
       ...candidateEdit,
       parts: candidateEdit.parts.filter((_, partIndex) => partIndex !== index)
     };
+  }
+
+  function addCandidateSolutionStep() {
+    if (!candidateEdit || candidateEdit.solutionSteps.length >= 50) return;
+    candidateEdit = {
+      ...candidateEdit,
+      solutionSteps: [
+        ...candidateEdit.solutionSteps,
+        {
+          key: `new-solution-step-${Date.now()}-${candidateEdit.solutionSteps.length}`,
+          text: ""
+        }
+      ]
+    };
+  }
+
+  function removeCandidateSolutionStep(index: number) {
+    if (!candidateEdit) return;
+    candidateEdit = {
+      ...candidateEdit,
+      solutionSteps: candidateEdit.solutionSteps.filter(
+        (_, stepIndex) => stepIndex !== index
+      )
+    };
+  }
+
+  function moveCandidateSolutionStep(index: number, direction: -1 | 1) {
+    if (!candidateEdit) return;
+    const target = index + direction;
+    if (target < 0 || target >= candidateEdit.solutionSteps.length) return;
+    const steps = [...candidateEdit.solutionSteps];
+    [steps[index], steps[target]] = [steps[target], steps[index]];
+    candidateEdit = { ...candidateEdit, solutionSteps: steps };
   }
 
   function addCandidateOption() {
@@ -968,7 +1022,9 @@
           candidateEdit.calculationLayout
         ),
         studentAnswer: candidateEdit.studentAnswer,
-        suggestedAnswer: candidateEdit.suggestedAnswer,
+        answer: candidateEdit.answer,
+        solutionThought: candidateEdit.solutionThought,
+        solutionSteps: normalizedSolutionSteps(candidateEdit.solutionSteps),
         options: choice ? options : [],
         parts,
         expectedVersion: candidate.version ?? 0
@@ -1716,6 +1772,9 @@
                       {#if warningsOf(candidate).length}
                         <span class="warn-mark">提醒 {warningsOf(candidate).length}</span>
                       {/if}
+                      {#if candidate.solutionPending}
+                        <span class="solution-mark">解题待补</span>
+                      {/if}
                     </span>
                   </span>
                 </button>
@@ -1768,6 +1827,13 @@
                   >{reviewStatusOf(selectedCandidate) === "excluded" ? "恢复候选" : "排除候选"}</button>
                 </div>
               </div>
+
+              {#if solutionPendingNow}
+                <div class="solution-pending" role="status">
+                  <strong>解题思路或步骤待补充</strong>
+                  <span>可在下方编辑后保存候选，不会影响学生掌握状态。</span>
+                </div>
+              {/if}
 
               {#if mergeMode}
                 <div class="merge-bar">
@@ -1983,12 +2049,81 @@
               </div>
 
               <label class="field">
-                <span>标准答案</span>
+                <span>解题思路</span>
                 <textarea
-                  data-scan-field="suggestedAnswer"
-                  bind:value={candidateEdit.suggestedAnswer}
+                  data-scan-field="solutionThought"
+                  bind:value={candidateEdit.solutionThought}
+                  rows="3"
+                  maxlength="3000"
+                  placeholder="概括这道题的解题思路"
+                ></textarea>
+              </label>
+
+              <div
+                class="field solution-steps-field"
+                data-scan-field="solutionSteps"
+                tabindex="-1"
+              >
+                <div class="solution-steps-head">
+                  <div>
+                    <span>解题步骤</span>
+                    <small>按实际解题顺序排列</small>
+                  </div>
+                  <button
+                    type="button"
+                    class="text-button"
+                    disabled={busy || candidateEdit.solutionSteps.length >= 50}
+                    onclick={addCandidateSolutionStep}
+                  >添加步骤</button>
+                </div>
+                {#if candidateEdit.solutionSteps.length}
+                  <ol class="solution-step-list">
+                    {#each candidateEdit.solutionSteps as step, index (step.key)}
+                      <li>
+                        <span class="solution-step-no">{index + 1}</span>
+                        <textarea
+                          data-scan-field={index === 0 ? "solutionSteps" : undefined}
+                          bind:value={step.text}
+                          rows="2"
+                          maxlength="2000"
+                          aria-label={`解题步骤 ${index + 1}`}
+                        ></textarea>
+                        <div class="solution-step-actions">
+                          <button
+                            type="button"
+                            class="text-button"
+                            disabled={busy || index === 0}
+                            onclick={() => moveCandidateSolutionStep(index, -1)}
+                          >上移</button>
+                          <button
+                            type="button"
+                            class="text-button"
+                            disabled={busy || index === candidateEdit.solutionSteps.length - 1}
+                            onclick={() => moveCandidateSolutionStep(index, 1)}
+                          >下移</button>
+                          <button
+                            type="button"
+                            class="text-button danger"
+                            disabled={busy}
+                            onclick={() => removeCandidateSolutionStep(index)}
+                          >删除</button>
+                        </div>
+                      </li>
+                    {/each}
+                  </ol>
+                {:else}
+                  <p class="parts-empty">还没有解题步骤。</p>
+                {/if}
+              </div>
+
+              <label class="field">
+                <span>最终答案</span>
+                <textarea
+                  data-scan-field="answer"
+                  bind:value={candidateEdit.answer}
                   rows="2"
                   maxlength="2000"
+                  placeholder="最终答案汇总；各问题答案在下方分别维护"
                 ></textarea>
               </label>
 
@@ -2033,7 +2168,7 @@
                 <header>
                   <div>
                     <h4>问题</h4>
-                    <p>逐题分析后可直接修正，保存会标记为用户已修改并回到待确认。</p>
+                    <p>逐题修正问题与答案；保存后会回到待确认。</p>
                   </div>
                   <button
                     type="button"
@@ -2716,6 +2851,10 @@
     color: #a06a14;
   }
 
+  .solution-mark {
+    color: #8a5a06;
+  }
+
   .candidate-empty {
     display: grid;
     min-height: 120px;
@@ -2757,6 +2896,22 @@
     margin: 2px 0 0;
     color: var(--ink-soft);
     font-size: 0.7rem;
+  }
+
+  .solution-pending {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid rgba(179, 120, 24, 0.24);
+    border-radius: var(--radius-sm);
+    color: #78500d;
+    background: var(--notice-pale);
+    font-size: 0.72rem;
+  }
+
+  .solution-pending strong {
+    font-size: 0.76rem;
   }
 
   .candidate-group-note {
@@ -2847,6 +3002,82 @@
     border-color: rgba(31, 111, 166, 0.45);
     outline: 3px solid rgba(143, 208, 255, 0.2);
     outline-offset: 1px;
+  }
+
+  .solution-steps-field {
+    gap: 6px;
+  }
+
+  .solution-steps-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .solution-steps-head > div {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .solution-steps-head span {
+    color: var(--ink-soft);
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+
+  .solution-steps-head small {
+    color: var(--ink-soft);
+    font-size: 0.63rem;
+  }
+
+  .solution-step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .solution-step-list li {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+    gap: 6px;
+  }
+
+  .solution-step-no {
+    display: grid;
+    width: 24px;
+    height: 24px;
+    place-items: center;
+    margin-top: 5px;
+    border-radius: 999px;
+    color: var(--math-ink);
+    background: var(--math-pale);
+    font-size: 0.68rem;
+    font-weight: 700;
+  }
+
+  .solution-step-list textarea {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    font: inherit;
+    font-size: 0.78rem;
+    resize: vertical;
+  }
+
+  .solution-step-actions {
+    display: flex;
+    grid-column: 2;
+    justify-content: flex-end;
+    gap: 4px;
   }
 
   .detail-parts {

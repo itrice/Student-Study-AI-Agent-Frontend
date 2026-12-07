@@ -519,7 +519,11 @@ export interface ScanCandidate {
   groupTitle?: string | null;
   groupType?: QuestionGroupType | null;
   studentAnswer: string;
-  suggestedAnswer: string;
+  answer?: string;
+  solutionThought?: string;
+  solutionSteps?: string[];
+  solutionPending?: boolean;
+  suggestedAnswer?: string;
   parts: ScanPart[];
   pendingReasons: string[];
   sourceBlocks: Array<Record<string, unknown>>;
@@ -939,6 +943,9 @@ export interface CreateManualCandidateInput {
   questionGroupId?: number | null;
   questionNo?: number;
   studentAnswer?: string;
+  answer?: string;
+  solutionThought?: string;
+  solutionSteps?: string[];
   suggestedAnswer?: string;
   parts?: Array<{
     partNo?: number;

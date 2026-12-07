@@ -1073,6 +1073,24 @@
             </div>
           </div>
 
+          {#if selected.analysis}
+            <section class="detail-section">
+              <h3>解题思路</h3>
+              <p class="solution-copy">{selected.analysis}</p>
+            </section>
+          {/if}
+
+          {#if selected.methodSteps?.length}
+            <section class="detail-section">
+              <h3>解题步骤</h3>
+              <ol class="method-step-list">
+                {#each selected.methodSteps as step}
+                  <li>{step}</li>
+                {/each}
+              </ol>
+            </section>
+          {/if}
+
           {#if selected.options?.length}
             <section class="detail-section">
               <h3>选项</h3>
@@ -1107,6 +1125,14 @@
                     {#if part.prompt}<p>{part.prompt}</p>{/if}
                     <div class="part-answer">
                       <span>作答：{part.studentAnswer || "未记录"}</span>
+                      {#if part.acceptedAnswers?.length || part.suggestedAnswer}
+                        <span>
+                          标准答案：
+                          {part.acceptedAnswers?.length
+                            ? part.acceptedAnswers.join("；")
+                            : part.suggestedAnswer}
+                        </span>
+                      {/if}
                     </div>
                   </article>
                 {/each}
@@ -2103,6 +2129,30 @@
     font-size: 0.8rem;
   }
 
+  .solution-copy {
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.76rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+  }
+
+  .method-step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding-left: 1.4rem;
+    color: var(--ink);
+    font-size: 0.74rem;
+    line-height: 1.55;
+  }
+
+  .method-step-list li::marker {
+    color: var(--ink-soft);
+    font-weight: 700;
+  }
+
   .part-list {
     display: flex;
     flex-direction: column;
@@ -2139,6 +2189,9 @@
   }
 
   .part-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     margin-top: 4px;
     color: var(--ink-soft);
     font-size: 0.67rem;
