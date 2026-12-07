@@ -4,13 +4,27 @@
   import QuestionScanDialog from "../../../lib/components/QuestionScanDialog.svelte";
   import QuestionTagEditor from "../../../lib/components/QuestionTagEditor.svelte";
   import {
+    QUESTION_GROUP_TYPE_LABELS,
     QUESTION_STATUS_LABELS,
     QUESTION_SUBJECTS,
     QUESTION_TYPES,
+    answerTypeLabel,
+    calculationLayoutLabel,
+    deleteQuestionGroup,
     deleteMistake,
     getQuestion,
+    getQuestionGroup,
+    groupQuestionRecords,
+    isChoiceQuestion,
     listQuestions,
+    questionTypeLabel,
+    removeQuestionGroupItem,
     subjectLabel,
+    supportsCalculationLayout,
+    updateQuestionGroup,
+    type QuestionGroupBucket,
+    type QuestionGroup,
+    type QuestionGroupType,
     type QuestionRecord,
     type QuestionSubject,
     type QuestionType
@@ -23,6 +37,10 @@
   type Availability = number | null | "unavailable";
   type Category = "all" | "mistake" | "normal";
   type StatusFilter = "all" | "new" | "practicing" | "relearning" | "mastered";
+  type TypeFilter = "all" | "choice" | QuestionType;
+  type BankEntry =
+    | { kind: "question"; question: QuestionRecord }
+    | { kind: "group"; group: QuestionGroupBucket<QuestionRecord> };
 
   const PAGE_SIZE = 8;
 
@@ -39,6 +57,7 @@
   let search = $state("");
   let category = $state<Category>("all");
   let statusFilter = $state<StatusFilter>("all");
+  let typeFilter = $state<TypeFilter>("all");
   let tagFilter = $state("");
   let page = $state(1);
   let selected = $state<QuestionRecord | null>(null);
@@ -52,6 +71,20 @@
   let tagError = $state("");
   let pageNotice = $state("");
   let pageNoticeTimer: number | undefined;
+  let expandedGroups = $state<Set<number>>(new Set());
+  let imagePreview = $state<{ src: string; alt: string } | null>(null);
+  let groupDetails = $state<Record<number, QuestionGroup>>({});
+  let groupDetailBusy = $state<Set<number>>(new Set());
+  let groupEditTarget = $state<QuestionGroup | null>(null);
+  let groupEditTitle = $state("");
+  let groupEditType = $state<QuestionGroupType>("general");
+  let groupBusy = $state(false);
+  let groupError = $state("");
+  let groupDeleteTarget = $state<QuestionGroup | null>(null);
+  let groupRemoveTarget = $state<{
+    group: QuestionGroup;
+    question: QuestionRecord;
+  } | null>(null);
 
   let editorMode = $state<"create" | "edit" | null>(null);
   let editorQuestion = $state<QuestionRecord | null>(null);
@@ -81,6 +114,21 @@
     { value: "mastered", label: "已掌握" }
   ];
 
+  const TYPE_FILTER_OPTIONS: Array<{ value: TypeFilter; label: string }> = [
+    { value: "all", label: "全部题型" },
+    { value: "choice", label: "选择题" },
+    ...QUESTION_TYPES.filter((item) => item.value !== "single_choice" && item.value !== "multiple_choice")
+  ];
+
+  let typeFilterOptions = $derived(
+    subject === "math"
+      ? TYPE_FILTER_OPTIONS
+      : [
+          { value: "all" as const, label: "全部题型" },
+          { value: "general" as const, label: "未分类" }
+        ]
+  );
+
   const TYPE_LABELS = Object.fromEntries(
     QUESTION_TYPES.map((item) => [item.value, item.label])
   ) as Record<string, string>;
@@ -89,6 +137,14 @@
     const query = search.normalize("NFKC").trim().toLowerCase();
     return questions.filter((question) => {
       if (statusFilter !== "all" && question.status !== statusFilter) return false;
+      if (typeFilter === "choice" && !isChoiceQuestion(question.questionType)) return false;
+      if (
+        typeFilter !== "all" &&
+        typeFilter !== "choice" &&
+        (question.questionType || "general") !== typeFilter
+      ) {
+        return false;
+      }
       if (!query) return true;
       const tags = (question.tags || []).join(" ").toLowerCase();
       return (
@@ -100,11 +156,28 @@
     });
   });
 
-  let pageCount = $derived(Math.max(1, Math.ceil(filteredQuestions.length / PAGE_SIZE)));
+  let bankEntries = $derived.by<BankEntry[]>(() => {
+    const groups = groupQuestionRecords(filteredQuestions);
+    const loose = filteredQuestions.filter((question) => !question.groupId);
+    return [
+      ...groups.map((group) => ({ kind: "group" as const, group })),
+      ...loose.map((question) => ({ kind: "question" as const, question }))
+    ];
+  });
+  let pageCount = $derived(Math.max(1, Math.ceil(bankEntries.length / PAGE_SIZE)));
   let effectivePage = $derived(Math.min(page, pageCount));
-  let pagedQuestions = $derived(
-    filteredQuestions.slice((effectivePage - 1) * PAGE_SIZE, effectivePage * PAGE_SIZE)
+  let pagedEntries = $derived(
+    bankEntries.slice((effectivePage - 1) * PAGE_SIZE, effectivePage * PAGE_SIZE)
   );
+  let visibleGroupIds = $derived(
+    pagedEntries.flatMap((entry) =>
+      entry.kind === "group" ? [entry.group.groupId] : []
+    )
+  );
+
+  $effect(() => {
+    void ensureGroupDetails(visibleGroupIds);
+  });
 
   function countLabel(value: Availability) {
     if (value === null) return "读取中";
@@ -173,6 +246,7 @@
       const data = await listQuestions(subject, {
         category,
         tag: tagFilter || undefined,
+        grouped: true,
         signal: current.signal
       });
       if (requestId !== loadedSubjectRequest) return;
@@ -246,6 +320,7 @@
   function changeSubject(next: QuestionSubject) {
     if (next === subject || counts[next] === "unavailable") return;
     subject = next;
+    typeFilter = "all";
     tagFilter = "";
     tagPanelOpen = false;
     if (tagTimer) window.clearTimeout(tagTimer);
@@ -265,6 +340,100 @@
   function changeStatus(next: StatusFilter) {
     statusFilter = next;
     page = 1;
+  }
+
+  function changeTypeFilter(next: TypeFilter) {
+    typeFilter = next;
+    page = 1;
+  }
+
+  function toggleGroup(groupId: number) {
+    const next = new Set(expandedGroups);
+    if (next.has(groupId)) next.delete(groupId);
+    else next.add(groupId);
+    expandedGroups = next;
+  }
+
+  function questionHeadline(question: QuestionRecord) {
+    const text = question.question || "（图片题，无文字题干）";
+    if (
+      supportsCalculationLayout(question.questionType) &&
+      question.calculationLayout
+    ) {
+      return `[计算·${calculationLayoutLabel(question.calculationLayout)}] ${text}`;
+    }
+    return text;
+  }
+
+  function questionImages(question: QuestionRecord) {
+    return (question.attachments || []).filter(
+      (attachment) => attachment.kind !== "answer"
+    );
+  }
+
+  function calculationImages(question: QuestionRecord) {
+    return (question.attachments || []).filter(
+      (attachment) => attachment.kind === "answer"
+    );
+  }
+
+  function openImagePreview(
+    attachment: NonNullable<QuestionRecord["attachments"]>[number],
+    alt: string
+  ) {
+    imagePreview = {
+      src: attachment.displayUrl || attachment.originalUrl || attachment.url,
+      alt
+    };
+  }
+
+  async function ensureGroupDetails(ids: number[]) {
+    const pending = ids.filter(
+      (id) => !groupDetails[id] && !groupDetailBusy.has(id)
+    );
+    if (!pending.length) return;
+    groupDetailBusy = new Set([...groupDetailBusy, ...pending]);
+    await Promise.all(
+      pending.map(async (id) => {
+        try {
+          const detail = await getQuestionGroup(id);
+          groupDetails = { ...groupDetails, [id]: detail };
+        } catch {
+          // 列表中的真实题组摘要仍可展示；详细类型在打开时再重试。
+        }
+      })
+    );
+    const next = new Set(groupDetailBusy);
+    for (const id of pending) next.delete(id);
+    groupDetailBusy = next;
+  }
+
+  function groupTypeLabel(groupId: number): string {
+    const type = groupDetails[groupId]?.groupType;
+    return type ? QUESTION_GROUP_TYPE_LABELS[type] : "题组";
+  }
+
+  function groupConfirmedCount(groupId: number): number {
+    const listEntry = bankEntries.find(
+      (entry) => entry.kind === "group" && entry.group.groupId === groupId
+    );
+    const entries =
+      groupDetails[groupId]?.questions ??
+      (listEntry?.kind === "group" ? listEntry.group.questions : []);
+    return entries.filter(
+      (question) => question.completenessStatus === "confirmed"
+    ).length;
+  }
+
+  async function loadGroupDetail(id: number) {
+    try {
+      const detail = await getQuestionGroup(id);
+      groupDetails = { ...groupDetails, [id]: detail };
+      return detail;
+    } catch (cause) {
+      flash(cause instanceof Error ? cause.message : "题组读取失败，请重试。");
+      return null;
+    }
   }
 
   function applySearch() {
@@ -415,6 +584,114 @@
     }
   }
 
+  async function openGroupEdit(groupId: number) {
+    const group = groupDetails[groupId] || (await loadGroupDetail(groupId));
+    if (!group) return;
+    groupEditTarget = group;
+    groupEditTitle = group.title;
+    groupEditType = group.groupType;
+    groupError = "";
+  }
+
+  function closeGroupEdit() {
+    if (groupBusy) return;
+    groupEditTarget = null;
+    groupError = "";
+  }
+
+  async function saveGroupEdit() {
+    if (!groupEditTarget || groupBusy) return;
+    const title = groupEditTitle.trim();
+    if (!title) {
+      groupError = "题组标题不能为空";
+      return;
+    }
+    groupBusy = true;
+    groupError = "";
+    try {
+      const updated = await updateQuestionGroup(groupEditTarget.id, {
+        title,
+        groupType: groupEditType
+      });
+      groupDetails = { ...groupDetails, [updated.id]: updated };
+      groupEditTarget = null;
+      flash("题组已更新。");
+      await reload({ clear: true });
+    } catch (cause) {
+      groupError = cause instanceof Error ? cause.message : "题组更新失败，请重试。";
+    } finally {
+      groupBusy = false;
+    }
+  }
+
+  async function openGroupDelete(groupId: number) {
+    const group = groupDetails[groupId] || (await loadGroupDetail(groupId));
+    if (group) {
+      groupDeleteTarget = group;
+      groupError = "";
+    }
+  }
+
+  async function confirmGroupDelete() {
+    if (!groupDeleteTarget || groupBusy) return;
+    groupBusy = true;
+    groupError = "";
+    try {
+      await deleteQuestionGroup(groupDeleteTarget.id);
+      const id = groupDeleteTarget.id;
+      groupDeleteTarget = null;
+      const nextDetails = { ...groupDetails };
+      delete nextDetails[id];
+      groupDetails = nextDetails;
+      const nextExpanded = new Set(expandedGroups);
+      nextExpanded.delete(id);
+      expandedGroups = nextExpanded;
+      selected = null;
+      flash("题组已删除，组内题目已保留。");
+      await reload({ clear: true });
+    } catch (cause) {
+      groupError = cause instanceof Error ? cause.message : "题组删除失败，请重试。";
+    } finally {
+      groupBusy = false;
+    }
+  }
+
+  async function openGroupRemove(groupId: number, question: QuestionRecord) {
+    const group = groupDetails[groupId] || (await loadGroupDetail(groupId));
+    if (group) {
+      groupRemoveTarget = { group, question };
+      groupError = "";
+    }
+  }
+
+  async function confirmGroupRemove() {
+    if (!groupRemoveTarget || groupBusy) return;
+    groupBusy = true;
+    groupError = "";
+    try {
+      const groupId = groupRemoveTarget.group.id;
+      await removeQuestionGroupItem(
+        groupId,
+        groupRemoveTarget.question.id
+      );
+      flash(`题目 #${groupRemoveTarget.question.id} 已移出题组，题目仍保留。`);
+      groupRemoveTarget = null;
+      try {
+        const detail = await getQuestionGroup(groupId);
+        groupDetails = { ...groupDetails, [groupId]: detail };
+      } catch {
+        const nextDetails = { ...groupDetails };
+        delete nextDetails[groupId];
+        groupDetails = nextDetails;
+      }
+      await reload({ clear: true });
+    } catch (cause) {
+      groupError = cause instanceof Error ? cause.message : "移出题组失败，请重试。";
+    } finally {
+      groupBusy = false;
+    }
+  }
+
   function handleImported(result: { scanId: number; importedCount: number }) {
     scanOpen = false;
     flash(`已从扫描 #${result.scanId} 导入 ${result.importedCount} 道题。`);
@@ -448,6 +725,46 @@
   });
 </script>
 
+{#snippet questionRow(question: QuestionRecord, nested = false)}
+  <article
+    class="question-row"
+    class:selected={selected?.id === question.id}
+    class:is-group-child={nested}
+  >
+    <button type="button" class="row-main" onclick={() => openQuestion(question)}>
+      <span class="row-top">
+        <strong>#{question.id}</strong>
+        <span class={`status-pill status-${question.status}`}>{statusLabel(question.status)}</span>
+        <span class="category-pill">{categoryLabel(question)}</span>
+        {#if attachmentCount(question)}
+          <span class="attachment-count">{attachmentCount(question)} 张图</span>
+        {/if}
+        <time>{shortDate(question.updatedAt)}</time>
+      </span>
+      <span class="row-question">{questionHeadline(question)}</span>
+      <span class="row-bottom">
+        <span class="type-pill">{questionTypeLabel(question.questionType)}</span>
+        {#if supportsCalculationLayout(question.questionType) && question.calculationLayout}
+          <span class="calculation-pill">{calculationLayoutLabel(question.calculationLayout)}</span>
+        {/if}
+        {#if nested && question.groupPosition}
+          <span class="row-knowledge">组内第 {question.groupPosition} 题</span>
+        {:else}
+          <span class="row-knowledge">{question.knowledgePoint || "未填写知识点"}</span>
+        {/if}
+        {#if question.tags?.length}
+          <span class="row-tags">
+            {#each question.tags.slice(0, 3) as tag}
+              <em>{tag}</em>
+            {/each}
+            {#if question.tags.length > 3}<em>+{question.tags.length - 3}</em>{/if}
+          </span>
+        {/if}
+      </span>
+    </button>
+  </article>
+{/snippet}
+
 <svelte:head>
   <title>题库管理 · 家长中心</title>
 </svelte:head>
@@ -464,8 +781,15 @@
         <button type="button" class="secondary-button" onclick={openCreate}>
           <span class="action-mark" aria-hidden="true">＋</span>手工录入
         </button>
-        <button type="button" class="primary-button" onclick={() => (scanOpen = true)}>
-          <span class="action-mark camera" aria-hidden="true"></span>拍照录入
+        <button
+          type="button"
+          class="primary-button scan-entry"
+          disabled={subject !== "math"}
+          title={subject === "math" ? "选择或拍摄题目图片" : "OCR 暂不支持语文和英语"}
+          onclick={() => (scanOpen = true)}
+        >
+          <span class="action-mark camera" aria-hidden="true"></span>
+          {subject === "math" ? "拍照录入" : "拍照录入 · 暂不支持"}
         </button>
       </div>
     </div>
@@ -523,6 +847,18 @@
           <span class="visually-hidden">题目状态</span>
           <select bind:value={statusFilter} onchange={() => changeStatus(statusFilter)}>
             {#each STATUS_OPTIONS as option}
+              <option value={option.value}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
+
+        <label class="select-field">
+          <span class="visually-hidden">题型</span>
+          <select
+            bind:value={typeFilter}
+            onchange={() => changeTypeFilter(typeFilter)}
+          >
+            {#each typeFilterOptions as option}
               <option value={option.value}>{option.label}</option>
             {/each}
           </select>
@@ -609,37 +945,60 @@
             </p>
           </div>
         {:else}
-          {#each pagedQuestions as question (question.id)}
-            <article
-              class="question-row"
-              class:selected={selected?.id === question.id}
-            >
-              <button type="button" class="row-main" onclick={() => openQuestion(question)}>
-                <span class="row-top">
-                  <strong>#{question.id}</strong>
-                  <span class={`status-pill status-${question.status}`}>{statusLabel(question.status)}</span>
-                  <span class="category-pill">{categoryLabel(question)}</span>
-                  {#if attachmentCount(question)}
-                    <span class="attachment-count">{attachmentCount(question)} 张图</span>
-                  {/if}
-                  <time>{shortDate(question.updatedAt)}</time>
-                </span>
-                <span class="row-question">
-                  {question.question || "（图片题，无文字题干）"}
-                </span>
-                <span class="row-bottom">
-                  <span class="row-knowledge">{question.knowledgePoint || TYPE_LABELS[question.questionType || ""] || "未分类"}</span>
-                  {#if question.tags?.length}
-                    <span class="row-tags">
-                      {#each question.tags.slice(0, 3) as tag}
-                        <em>{tag}</em>
-                      {/each}
-                      {#if question.tags.length > 3}<em>+{question.tags.length - 3}</em>{/if}
+          {#each pagedEntries as entry (`${entry.kind}-${entry.kind === "group" ? entry.group.groupId : entry.question.id}`)}
+            {#if entry.kind === "question"}
+              {@render questionRow(entry.question)}
+            {:else}
+              <article class="question-group" class:expanded={expandedGroups.has(entry.group.groupId)}>
+                <button
+                  type="button"
+                  class="group-main"
+                  aria-expanded={expandedGroups.has(entry.group.groupId)}
+                  onclick={() => toggleGroup(entry.group.groupId)}
+                >
+                  <span class="group-mark" aria-hidden="true">▦</span>
+                  <span class="group-copy">
+                    <strong>{entry.group.title}</strong>
+                    <span>
+                      {groupTypeLabel(entry.group.groupId)} ·
+                      {groupDetails[entry.group.groupId]?.questionCount ??
+                        entry.group.questions.length} 题
+                      · 已确认 {groupConfirmedCount(entry.group.groupId)} 题
                     </span>
-                  {/if}
-                </span>
-              </button>
-            </article>
+                  </span>
+                  <span class="group-chevron" aria-hidden="true">
+                    {expandedGroups.has(entry.group.groupId) ? "−" : "+"}
+                  </span>
+                </button>
+                {#if expandedGroups.has(entry.group.groupId)}
+                  <div class="group-children">
+                    {#each entry.group.questions as question (question.id)}
+                      <div class="group-child">
+                        {@render questionRow(question, true)}
+                        <button
+                          type="button"
+                          class="text-button group-remove"
+                          disabled={groupBusy}
+                          onclick={() => openGroupRemove(entry.group.groupId, question)}
+                        >移出题组</button>
+                      </div>
+                    {/each}
+                  </div>
+                  <div class="group-actions">
+                    <button
+                      type="button"
+                      class="secondary-button compact"
+                      onclick={() => openGroupEdit(entry.group.groupId)}
+                    >编辑题组</button>
+                    <button
+                      type="button"
+                      class="danger-button compact"
+                      onclick={() => openGroupDelete(entry.group.groupId)}
+                    >删除题组</button>
+                  </div>
+                {/if}
+              </article>
+            {/if}
           {/each}
         {/if}
       </div>
@@ -676,8 +1035,22 @@
           <div class="detail-status">
             <span class={`status-pill status-${selected.status}`}>{statusLabel(selected.status)}</span>
             <span class="category-pill">{categoryLabel(selected)}</span>
+            <span class="type-pill">{questionTypeLabel(selected.questionType)}</span>
+            {#if supportsCalculationLayout(selected.questionType) && selected.calculationLayout}
+              <span class="calculation-pill">{calculationLayoutLabel(selected.calculationLayout)}</span>
+            {/if}
             <span class="revision-pill">修订 {selected.revision}</span>
           </div>
+
+          {#if selected.groupId}
+            <div class="group-context">
+              <span>题组</span>
+              <strong>{selected.groupTitle || `题组 ${selected.groupId}`}</strong>
+              {#if selected.groupPosition}
+                <em>第 {selected.groupPosition} 题</em>
+              {/if}
+            </div>
+          {/if}
 
           <div class="question-paper">
             {#if selected.question}
@@ -693,24 +1066,73 @@
               <p>{selected.studentAnswer || "未记录"}</p>
             </div>
             <div>
-              <span>正确答案</span>
-              <p class="restricted">正确答案与解析需进入修正流程查看。</p>
+              <span>标准答案</span>
+              <p class:restricted={!selected.correctAnswer}>
+                {selected.correctAnswer || "标准答案需进入修正流程查看。"}
+              </p>
             </div>
           </div>
 
+          {#if selected.analysis}
+            <section class="detail-section">
+              <h3>解题思路</h3>
+              <p class="solution-copy">{selected.analysis}</p>
+            </section>
+          {/if}
+
+          {#if selected.methodSteps?.length}
+            <section class="detail-section">
+              <h3>解题步骤</h3>
+              <ol class="method-step-list">
+                {#each selected.methodSteps as step}
+                  <li>{step}</li>
+                {/each}
+              </ol>
+            </section>
+          {/if}
+
+          {#if selected.options?.length}
+            <section class="detail-section">
+              <h3>选项</h3>
+              <div class="option-list">
+                {#each selected.options as option}
+                  <div
+                    class="option-row"
+                    class:correct-option={option.isCorrect}
+                    class:selected-option={(selected.studentAnswer || "")
+                      .split(/[；;,，\s]+/)
+                      .includes(option.label)}
+                  >
+                    <strong>{option.label}</strong>
+                    <span>{option.text}</span>
+                    {#if option.isCorrect}<em>标准答案</em>{/if}
+                  </div>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
           {#if selected.parts?.length}
             <section class="detail-section">
-              <h3>小问</h3>
+              <h3>问题</h3>
               <div class="part-list">
                 {#each selected.parts as part, index}
                   <article>
                     <header>
-                      <strong>{part.label || `小问 ${index + 1}`}</strong>
-                      <span>{TYPE_LABELS[part.answerType || "auto"] || part.answerType}</span>
+                      <strong>{part.label || `问题 ${index + 1}`}</strong>
+                      <span>{answerTypeLabel(part.answerType)}</span>
                     </header>
                     {#if part.prompt}<p>{part.prompt}</p>{/if}
                     <div class="part-answer">
                       <span>作答：{part.studentAnswer || "未记录"}</span>
+                      {#if part.acceptedAnswers?.length || part.suggestedAnswer}
+                        <span>
+                          标准答案：
+                          {part.acceptedAnswers?.length
+                            ? part.acceptedAnswers.join("；")
+                            : part.suggestedAnswer}
+                        </span>
+                      {/if}
                     </div>
                   </article>
                 {/each}
@@ -718,13 +1140,38 @@
             </section>
           {/if}
 
-          {#if selected.attachments?.length}
+          {#if questionImages(selected).length}
             <section class="detail-section">
-              <h3>题目图片</h3>
+              <h3>{supportsCalculationLayout(selected.questionType) ? "原题图片" : "题目图片"}</h3>
               <div class="attachment-grid">
-                {#each selected.attachments as attachment, index}
+                {#each questionImages(selected) as attachment, index}
                   <figure>
-                    <img src={attachment.displayUrl || attachment.url} alt={`题目图片 ${index + 1}`} />
+                    <button
+                      type="button"
+                      class="image-button"
+                      onclick={() => openImagePreview(attachment, `题目图片 ${index + 1}`)}
+                    >
+                      <img src={attachment.displayUrl || attachment.url} alt={`题目图片 ${index + 1}`} />
+                    </button>
+                  </figure>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if calculationImages(selected).length}
+            <section class="detail-section">
+              <h3>学生演算图片</h3>
+              <div class="attachment-grid">
+                {#each calculationImages(selected) as attachment, index}
+                  <figure>
+                    <button
+                      type="button"
+                      class="image-button"
+                      onclick={() => openImagePreview(attachment, `学生演算图片 ${index + 1}`)}
+                    >
+                      <img src={attachment.displayUrl || attachment.url} alt={`学生演算图片 ${index + 1}`} />
+                    </button>
                   </figure>
                 {/each}
               </div>
@@ -776,14 +1223,19 @@
 {#if editorMode}
   <QuestionEditorDialog
     mode={editorMode}
+    subject={subject}
     question={editorQuestion}
     onclose={closeEditor}
     onsaved={handleSaved}
   />
 {/if}
 
-{#if scanOpen}
-  <QuestionScanDialog onclose={() => (scanOpen = false)} onimported={handleImported} />
+{#if scanOpen && subject === "math"}
+  <QuestionScanDialog
+    {subject}
+    onclose={() => (scanOpen = false)}
+    onimported={handleImported}
+  />
 {/if}
 
 {#if tagEditorTarget}
@@ -794,6 +1246,97 @@
     onsave={handleTagsSaved}
     onclose={() => (tagEditorTarget = null)}
   />
+{/if}
+
+{#if imagePreview}
+  <div
+    class="image-preview-backdrop"
+    role="presentation"
+    onclick={() => (imagePreview = null)}
+  >
+    <div
+      class="image-preview"
+      role="dialog"
+      aria-modal="true"
+      aria-label={imagePreview.alt}
+      tabindex="-1"
+      onclick={(event) => event.stopPropagation()}
+      onkeydown={(event) => {
+        if (event.key === "Escape") imagePreview = null;
+      }}
+    >
+      <button
+        type="button"
+        class="icon-button image-preview-close"
+        aria-label="关闭图片预览"
+        onclick={() => (imagePreview = null)}
+      >×</button>
+      <img src={imagePreview.src} alt={imagePreview.alt} />
+    </div>
+  </div>
+{/if}
+
+{#if groupEditTarget}
+  <div class="confirm-backdrop" role="presentation">
+    <div class="confirm-dialog group-dialog" role="dialog" aria-modal="true" aria-labelledby="group-edit-title" tabindex="-1">
+      <h2 id="group-edit-title">编辑题组</h2>
+      <label class="group-field">
+        <span>标题</span>
+        <input bind:value={groupEditTitle} maxlength="200" />
+      </label>
+      <label class="group-field">
+        <span>类型</span>
+        <select bind:value={groupEditType}>
+          {#each Object.entries(QUESTION_GROUP_TYPE_LABELS) as [value, label]}
+            <option {value}>{label}</option>
+          {/each}
+        </select>
+      </label>
+      {#if groupError}<p class="confirm-error" role="alert">{groupError}</p>{/if}
+      <div class="confirm-actions">
+        <button type="button" class="secondary-button compact" disabled={groupBusy} onclick={closeGroupEdit}>取消</button>
+        <button type="button" class="primary-button compact" disabled={groupBusy} onclick={saveGroupEdit}>
+          {groupBusy ? "保存中…" : "保存"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if groupDeleteTarget}
+  <div class="confirm-backdrop" role="presentation">
+    <div class="confirm-dialog danger-dialog" role="dialog" aria-modal="true" aria-labelledby="group-delete-title" tabindex="-1">
+      <h2 id="group-delete-title">删除题组？</h2>
+      <p class="delete-summary">{groupDeleteTarget.title}</p>
+      <p class="delete-warning">
+        只删除题组组织关系，组内 {groupDeleteTarget.questionCount} 道题会保留在题库中。
+      </p>
+      {#if groupError}<p class="confirm-error" role="alert">{groupError}</p>{/if}
+      <div class="confirm-actions">
+        <button type="button" class="secondary-button compact" disabled={groupBusy} onclick={() => (groupDeleteTarget = null)}>保留题组</button>
+        <button type="button" class="danger-button compact" disabled={groupBusy} onclick={confirmGroupDelete}>
+          {groupBusy ? "删除中…" : "删除题组"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if groupRemoveTarget}
+  <div class="confirm-backdrop" role="presentation">
+    <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="group-remove-title" tabindex="-1">
+      <h2 id="group-remove-title">移出这道题？</h2>
+      <p class="delete-summary">#{groupRemoveTarget.question.id} · {groupRemoveTarget.question.question || "图片题"}</p>
+      <p class="delete-warning">题目会保留在题库中，只解除与当前题组的关系。</p>
+      {#if groupError}<p class="confirm-error" role="alert">{groupError}</p>{/if}
+      <div class="confirm-actions">
+        <button type="button" class="secondary-button compact" disabled={groupBusy} onclick={() => (groupRemoveTarget = null)}>取消</button>
+        <button type="button" class="primary-button compact" disabled={groupBusy} onclick={confirmGroupRemove}>
+          {groupBusy ? "处理中…" : "移出题组"}
+        </button>
+      </div>
+    </div>
+  </div>
 {/if}
 
 {#if editConfirmTarget}
@@ -900,6 +1443,14 @@
     min-height: 40px;
     padding: 0 16px;
     font-size: 0.84rem;
+  }
+
+  .scan-entry:disabled {
+    border-color: var(--line);
+    color: var(--ink-placeholder);
+    background: var(--paper-deep);
+    cursor: not-allowed;
+    opacity: 1;
   }
 
   .action-mark {
@@ -1578,6 +2129,30 @@
     font-size: 0.8rem;
   }
 
+  .solution-copy {
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.76rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+  }
+
+  .method-step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding-left: 1.4rem;
+    color: var(--ink);
+    font-size: 0.74rem;
+    line-height: 1.55;
+  }
+
+  .method-step-list li::marker {
+    color: var(--ink-soft);
+    font-weight: 700;
+  }
+
   .part-list {
     display: flex;
     flex-direction: column;
@@ -1614,6 +2189,9 @@
   }
 
   .part-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     margin-top: 4px;
     color: var(--ink-soft);
     font-size: 0.67rem;
@@ -1956,6 +2534,252 @@
     .confirm-dialog {
       width: 100%;
       border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+  }
+
+  .type-pill,
+  .calculation-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 22px;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    font-size: 0.68rem;
+    font-style: normal;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .type-pill {
+    color: var(--math-ink);
+    background: var(--math-pale);
+  }
+
+  .calculation-pill {
+    color: var(--ink-soft);
+    background: var(--paper-deep);
+  }
+
+  .question-group {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: #fffdf9;
+  }
+
+  .question-group.expanded {
+    border-color: color-mix(in srgb, var(--math) 42%, var(--line));
+  }
+
+  .group-main {
+    display: grid;
+    width: 100%;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 12px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .group-mark {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    place-items: center;
+    border-radius: 8px;
+    color: var(--math-ink);
+    background: var(--math-pale);
+    font-size: 0.9rem;
+  }
+
+  .group-copy {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .group-copy strong {
+    overflow: hidden;
+    font-size: 0.86rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .group-copy span {
+    color: var(--ink-soft);
+    font-size: 0.7rem;
+  }
+
+  .group-chevron {
+    color: var(--ink-soft);
+    font-size: 1rem;
+  }
+
+  .group-child {
+    display: grid;
+    gap: 5px;
+  }
+
+  .group-remove {
+    justify-self: end;
+    min-height: 28px;
+    font-size: 0.7rem;
+  }
+
+  .group-children {
+    display: grid;
+    gap: 7px;
+    padding: 0 8px 9px 28px;
+  }
+
+  .group-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 7px;
+    padding: 0 10px 10px;
+  }
+
+  .question-row.is-group-child {
+    border-left: 2px solid color-mix(in srgb, var(--math) 38%, var(--line));
+  }
+
+  .group-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-soft);
+    background: var(--paper-deep);
+    font-size: 0.74rem;
+  }
+
+  .group-context strong {
+    color: var(--ink);
+  }
+
+  .group-context em {
+    margin-left: auto;
+    font-style: normal;
+  }
+
+  .option-list {
+    display: grid;
+    gap: 6px;
+  }
+
+  .option-row {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    font-size: 0.8rem;
+  }
+
+  .option-row.selected-option {
+    border-color: var(--math);
+    background: var(--math-pale);
+  }
+
+  .option-row strong {
+    color: var(--math-ink);
+  }
+
+  .option-row em {
+    grid-column: 2;
+    color: var(--success-ink);
+    font-size: 0.68rem;
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .option-row.correct-option {
+    border-color: color-mix(in srgb, var(--success) 40%, var(--line));
+    background: var(--success-pale);
+  }
+
+  .image-button {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: zoom-in;
+  }
+
+  .image-preview-backdrop {
+    position: fixed;
+    z-index: 120;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(24, 31, 28, 0.72);
+  }
+
+  .image-preview {
+    position: relative;
+    display: grid;
+    max-width: min(96vw, 1100px);
+    max-height: 92dvh;
+    margin: 0;
+    place-items: center;
+  }
+
+  .image-preview img {
+    display: block;
+    max-width: 100%;
+    max-height: 88dvh;
+    object-fit: contain;
+    border-radius: var(--radius-md);
+    background: var(--card);
+  }
+
+  .image-preview-close {
+    position: absolute;
+    top: -42px;
+    right: 0;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .group-dialog {
+    display: grid;
+    gap: 12px;
+  }
+
+  .group-field {
+    display: grid;
+    gap: 5px;
+    color: var(--ink-soft);
+    font-size: 0.76rem;
+  }
+
+  .group-field input,
+  .group-field select {
+    width: 100%;
+    min-height: 40px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    background: var(--card);
+  }
+
+  @media (max-width: 620px) {
+    .group-children {
+      padding-left: 8px;
+    }
+
+    .image-preview-backdrop {
+      padding: 12px;
     }
   }
 </style>
