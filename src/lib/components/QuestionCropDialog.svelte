@@ -11,22 +11,18 @@
   interface Props {
     attachment: QuestionAttachment;
     confirmLabel?: string;
-    allowFullImage?: boolean;
     allowRestore?: boolean;
     oncancel: () => void;
     onsaved: (attachment: QuestionAttachment) => void;
-    onusefull?: () => void;
     onrestore?: (attachment: QuestionAttachment) => void;
   }
 
   let {
     attachment,
     confirmLabel = "保存裁剪",
-    allowFullImage = false,
     allowRestore = false,
     oncancel,
     onsaved,
-    onusefull,
     onrestore
   }: Props = $props();
 
@@ -35,10 +31,10 @@
   let cropImageEl = $state<HTMLImageElement | null>(null);
   let displaySize = $state({ width: 0, height: 0 });
   let cropRegion = $state<ScanRegion>({
-    x: 0.08,
-    y: 0.08,
-    width: 0.84,
-    height: 0.84
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1
   });
   let busy = $state(false);
   let error = $state("");
@@ -53,7 +49,7 @@
     const sourceWidth = item.crop?.sourceWidth || item.width;
     const sourceHeight = item.crop?.sourceHeight || item.height;
     if (!item.crop || !sourceWidth || !sourceHeight) {
-      return { x: 0.08, y: 0.08, width: 0.84, height: 0.84 };
+      return { x: 0, y: 0, width: 1, height: 1 };
     }
     return {
       x: item.crop.x / sourceWidth,
@@ -220,10 +216,6 @@
     }
   }
 
-  function useFullImage() {
-    if (!busy) onusefull?.();
-  }
-
   onMount(() => {
     cropRegion = initialRegion(attachment);
     dialogEl?.focus();
@@ -314,14 +306,6 @@
         disabled={busy}
         onclick={cancel}
       >取消</button>
-      {#if allowFullImage}
-        <button
-          type="button"
-          class="secondary-button compact"
-          disabled={busy}
-          onclick={useFullImage}
-        >使用完整图片</button>
-      {/if}
       <button
         type="button"
         class="primary-button compact"

@@ -9,6 +9,7 @@
     createMistake,
     getEditableMistake,
     requestEditSession,
+    subjectLabel,
     updateMistake,
     normalizedCalculationLayout,
     supportsCalculationLayout,
@@ -617,10 +618,8 @@
         <p class="editor-kicker">{mode === "create" ? "手工录入" : "修正题目"}</p>
         <h2 id="question-editor-title">
           {mode === "create"
-            ? "新建题目"
-            : subject
-              ? `${subject === "math" ? "数学" : subject === "chinese" ? "语文" : "英语"}题目修正`
-              : "题目修正"}
+            ? `【${subjectLabel(subject)}】新建题目`
+            : `【${subjectLabel(subject)}】题目修正`}
         </h2>
       </div>
       <button
@@ -667,32 +666,20 @@
           </div>
         </div>
       {:else}
-        <div class="subject-readonly">
-          <span>当前学科</span>
-          <strong>{subject === "math" ? "数学" : subject === "chinese" ? "语文" : "英语"}</strong>
-          <small>{mode === "edit" ? "题目原学科" : "来自题库当前学科"}</small>
-        </div>
-
-        <div class="field-row two">
-          <label class="field">
-            <span>题型</span>
-            <select
-              value={questionType}
-              onchange={(event) => {
-                changeQuestionType(event.currentTarget.value as QuestionType);
-                clearFieldError("calculationLayout");
-              }}
-            >
-              {#each typeOptions as option}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
-          </label>
-          <label class="field">
-            <span>知识点</span>
-            <input bind:value={knowledgePoint} maxlength="100" placeholder="如：百分数" />
-          </label>
-        </div>
+        <label class="field">
+          <span>题型</span>
+          <select
+            value={questionType}
+            onchange={(event) => {
+              changeQuestionType(event.currentTarget.value as QuestionType);
+              clearFieldError("calculationLayout");
+            }}
+          >
+            {#each typeOptions as option}
+              <option value={option.value}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
 
         {#if isCalculation}
           <label class="field" class:invalid={Boolean(fieldErrors.calculationLayout)}>
@@ -743,34 +730,6 @@
             <small id="editor-question-error" class="field-error">{fieldErrors.questionText}</small>
           {/if}
           <small>{questionText.length} / 3000</small>
-        </label>
-
-        <div class="field-row two">
-          <label class="field" class:invalid={Boolean(fieldErrors.correctAnswer)}>
-            <span>标准答案 <b class="required-mark" aria-hidden="true">*</b></span>
-            <textarea
-              data-editor-field="correctAnswer"
-              bind:value={correctAnswer}
-              aria-invalid={Boolean(fieldErrors.correctAnswer)}
-              aria-describedby={fieldErrors.correctAnswer ? "editor-correct-answer-error" : undefined}
-              oninput={() => clearAnswerGroupErrors()}
-              rows="2"
-              maxlength="1000"
-              placeholder="等价答案可用中文分号分隔"
-            ></textarea>
-            {#if fieldErrors.correctAnswer}
-              <small id="editor-correct-answer-error" class="field-error">{fieldErrors.correctAnswer}</small>
-            {/if}
-          </label>
-          <label class="field">
-            <span>学生答案</span>
-            <textarea bind:value={studentAnswer} rows="2" maxlength="1000"></textarea>
-          </label>
-        </div>
-
-        <label class="field">
-          <span>解析</span>
-          <textarea bind:value={analysis} rows="3" maxlength="3000"></textarea>
         </label>
 
         {#if isChoice}
@@ -918,6 +877,39 @@
             <p class="inline-error" role="alert">{fieldErrors.parts}</p>
           {/if}
         </div>
+
+        <div class="field-row two">
+          <label class="field" class:invalid={Boolean(fieldErrors.correctAnswer)}>
+            <span>标准答案 <b class="required-mark" aria-hidden="true">*</b></span>
+            <textarea
+              data-editor-field="correctAnswer"
+              bind:value={correctAnswer}
+              aria-invalid={Boolean(fieldErrors.correctAnswer)}
+              aria-describedby={fieldErrors.correctAnswer ? "editor-correct-answer-error" : undefined}
+              oninput={() => clearAnswerGroupErrors()}
+              rows="2"
+              maxlength="1000"
+              placeholder="等价答案可用中文分号分隔"
+            ></textarea>
+            {#if fieldErrors.correctAnswer}
+              <small id="editor-correct-answer-error" class="field-error">{fieldErrors.correctAnswer}</small>
+            {/if}
+          </label>
+          <label class="field">
+            <span>学生答案</span>
+            <textarea bind:value={studentAnswer} rows="2" maxlength="1000"></textarea>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>知识点</span>
+          <input bind:value={knowledgePoint} maxlength="100" placeholder="如：百分数" />
+        </label>
+
+        <label class="field">
+          <span>解析</span>
+          <textarea bind:value={analysis} rows="3" maxlength="3000"></textarea>
+        </label>
 
         <div
           class="form-section"
@@ -1098,27 +1090,6 @@
     gap: 14px;
     overflow-y: auto;
     padding: 14px 20px 18px;
-  }
-
-  .subject-readonly {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 11px 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: #fffdf9;
-    font-size: 0.82rem;
-  }
-
-  .subject-readonly strong {
-    color: var(--ink);
-  }
-
-  .subject-readonly small {
-    margin-left: auto;
-    color: var(--ink-soft);
-    font-size: 0.72rem;
   }
 
   .field-row {

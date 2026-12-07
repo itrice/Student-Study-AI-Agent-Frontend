@@ -547,12 +547,6 @@
     }
   }
 
-  function confirmFullImage() {
-    if (!attachment) return;
-    cropAttachment = null;
-    void runScan(attachment);
-  }
-
   function confirmCroppedImage(updated: QuestionAttachment) {
     attachment = updated;
     cropAttachment = null;
@@ -2247,10 +2241,8 @@
   <QuestionCropDialog
     attachment={cropAttachment}
     confirmLabel="保存裁剪并识别"
-    allowFullImage
     oncancel={cancelPendingCrop}
     onsaved={confirmCroppedImage}
-    onusefull={confirmFullImage}
   />
 {/if}
 
