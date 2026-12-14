@@ -1888,13 +1888,19 @@
   }
 
   .dictation-prompt p {
+    max-width: 100%;
     margin: 0;
-    font-size: clamp(2rem, 6vw, 4rem);
+    overflow-wrap: anywhere;
+    font-size: clamp(1.333333rem, 4vw, 2.666666rem);
+    line-height: 1.15;
     letter-spacing: 0.04em;
   }
 
   .dictation-answer {
-    font-size: 1.8rem;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 1.2rem;
+    line-height: 1.2;
   }
 
   .grading-answer {
@@ -2281,7 +2287,7 @@
     }
 
     .dictation-prompt p {
-      font-size: clamp(1.7rem, 10vw, 2.8rem);
+      font-size: clamp(1.133333rem, 6.666666vw, 1.866666rem);
     }
   }
 
@@ -2298,7 +2304,7 @@
     }
 
     .dictation-prompt p {
-      font-size: clamp(1.8rem, 4.5vw, 2.8rem);
+      font-size: clamp(1.2rem, 3vw, 1.866666rem);
     }
   }
 </style>
