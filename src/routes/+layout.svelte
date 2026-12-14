@@ -9,8 +9,6 @@
 
   const navItems = [
     { href: "/", label: "首页", icon: "home" },
-    { href: "/math", label: "数学", icon: "math" },
-    { href: "/english", label: "英语", icon: "english" },
     { href: "/profile", label: "我的", icon: "profile" }
   ] as const;
 
@@ -19,13 +17,6 @@
 
   function isActive(href: string) {
     if (href === "/") return pathname === "/";
-    if (href === "/math") {
-      return (
-        pathname.startsWith("/math") ||
-        pathname === "/practice" ||
-        pathname === "/mistakes"
-      );
-    }
     return pathname.startsWith(href);
   }
 
@@ -122,17 +113,6 @@
             <svg viewBox="0 0 24 24">
               <path d="m4 10 8-6 8 6v9H4v-9Z" />
               <path d="M9.5 19v-5h5v5" />
-            </svg>
-          {:else if item.icon === "math"}
-            <svg viewBox="0 0 24 24">
-              <path d="M4.5 17.5 9 8l4.5 9.5h-9Z" />
-              <circle cx="17.5" cy="8" r="3" />
-              <path d="M4 20h16" />
-            </svg>
-          {:else if item.icon === "english"}
-            <svg viewBox="0 0 24 24">
-              <path d="M4 5.5h16v10H10l-4 3v-3H4v-10Z" />
-              <path d="m7.5 12 1.6-4 1.6 4M8 10.7h2.2M13 8v4M13 8h1.2a1.1 1.1 0 0 1 0 2.2H13M13 10.2h1.4a1.1 1.1 0 0 1 0 2.2H13" />
             </svg>
           {:else}
             <svg viewBox="0 0 24 24">
