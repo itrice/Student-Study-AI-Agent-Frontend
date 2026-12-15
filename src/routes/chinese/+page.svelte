@@ -161,6 +161,10 @@
       ? selectHeardDictationItems(grading, heardIndexes)
       : grading
   );
+  let allItemsHeard = $derived(
+    grading.length > 0 &&
+      !hasUnheardDictationItems(grading.length, heardIndexes)
+  );
   let currentGrading = $derived(activeGradingItems[gradingIndex]);
   let markedCount = $derived(
     activeGradingItems.filter((entry) => entry.correct !== null).length
@@ -678,7 +682,7 @@
     await speakCurrentOnce();
   }
 
-  function startGrading(): void {
+  function startGrading(showEmptyNotice = false): void {
     if (phase !== "dictation") return;
     const heardItems = selectHeardDictationItems(grading, heardIndexes);
     cancelPlayback();
@@ -688,7 +692,9 @@
       flowCompleted = false;
       showUnfinishedSubmitConfirm = false;
       actionMessage = "";
-      playbackNotice = "请先完整听完至少一项，再结束听写。";
+      playbackNotice = showEmptyNotice
+        ? "还没有听完的内容，请先听完至少一项。"
+        : "";
       return;
     }
     playbackState = "idle";
@@ -704,7 +710,7 @@
   }
 
   function finishDictationEarly(): void {
-    startGrading();
+    startGrading(true);
   }
 
   async function speak(text: string) {
@@ -1358,7 +1364,8 @@
             <button
               class="primary-button compact-action"
               type="button"
-              onclick={startGrading}
+              disabled={busy || !allItemsHeard}
+              onclick={() => startGrading()}
             >
               完成听写
             </button>
