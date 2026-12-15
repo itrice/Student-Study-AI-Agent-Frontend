@@ -35,17 +35,25 @@ export function selectHeardDictationItems<T>(
 export function prepareDictationReviews(
   items: readonly DictationProgressEntry[],
   heardIndexes: readonly number[]
-): { reviews: DictationReview[]; missingCount: number } {
+): { reviews: DictationReview[]; unknownCount: number } {
   const heardItems = selectHeardDictationItems(items, heardIndexes);
-  const missingCount = heardItems.filter((item) => item.correct === null).length;
-  if (!heardItems.length || missingCount) {
-    return { reviews: [], missingCount };
-  }
+  const markedItems = heardItems.filter((item) => item.correct !== null);
   return {
-    reviews: heardItems.map((item) => ({
+    reviews: markedItems.map((item) => ({
       itemId: item.itemId,
       result: item.correct ? "correct" : "incorrect"
     })),
-    missingCount: 0
+    unknownCount: heardItems.length - markedItems.length
   };
+}
+
+export function hasUnheardDictationItems(
+  total: number,
+  heardIndexes: readonly number[]
+): boolean {
+  return new Set(
+    heardIndexes.filter(
+      (index) => Number.isInteger(index) && index >= 0 && index < total
+    )
+  ).size < total;
 }
