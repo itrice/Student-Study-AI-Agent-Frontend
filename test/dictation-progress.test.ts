@@ -13,7 +13,7 @@ const items = [
   { itemId: 103, correct: null }
 ];
 
-test("未完整听完任何一项时不能生成核对或提交数据", () => {
+test("未完整听完任何一项时只得到空核对集合且不能生成提交数据", () => {
   assert.deepEqual(selectHeardDictationItems(items, []), []);
   assert.deepEqual(prepareDictationReviews(items, []), {
     reviews: [],
