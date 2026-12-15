@@ -681,21 +681,10 @@
     await speakCurrentOnce();
   }
 
-  function startGrading(showEmptyNotice = false): void {
+  function startGrading(): void {
     if (phase !== "dictation") return;
     const heardItems = selectHeardDictationItems(grading, heardIndexes);
     cancelPlayback();
-    if (!heardItems.length) {
-      playbackState = playbackMode === "auto" ? "paused" : "idle";
-      autoPaused = playbackMode === "auto";
-      flowCompleted = false;
-      showUnfinishedSubmitConfirm = false;
-      actionMessage = "";
-      playbackNotice = showEmptyNotice
-        ? "还没有听完的内容，请先听完至少一项。"
-        : "";
-      return;
-    }
     playbackState = "idle";
     readStage = "idle";
     autoPaused = false;
@@ -709,7 +698,20 @@
   }
 
   function finishDictationEarly(): void {
-    startGrading(true);
+    startGrading();
+  }
+
+  function continueDictation(): void {
+    if (phase !== "grading" || activeGradingItems.length) return;
+    cancelPlayback();
+    autoPaused = false;
+    playbackState = "idle";
+    flowCompleted = false;
+    showUnfinishedSubmitConfirm = false;
+    actionMessage = "";
+    playbackNotice = "";
+    gradingIndex = 0;
+    phase = "dictation";
   }
 
   async function speak(text: string) {
@@ -935,7 +937,9 @@
     if (busy || phase !== "grading") return;
     const prepared = prepareDictationReviews(grading, heardIndexes);
     if (!prepared.reviews.length) {
-      actionMessage = "请至少标记一个已听完项，再提交。";
+      actionMessage = activeGradingItems.length
+        ? "请至少标记一个已听完项，再提交。"
+        : "还没有可提交的内容，请继续听写。";
       return;
     }
     actionMessage = "";
@@ -961,7 +965,9 @@
     if (busy || phase !== "grading") return;
     const prepared = prepareDictationReviews(grading, heardIndexes);
     if (!prepared.reviews.length) {
-      actionMessage = "请至少标记一个已听完项，再提交。";
+      actionMessage = activeGradingItems.length
+        ? "请至少标记一个已听完项，再提交。"
+        : "还没有可提交的内容，请继续听写。";
       return;
     }
     cancelPlayback();
@@ -1270,7 +1276,7 @@
         </div>
       {/if}
     </div>
-  {:else if (phase === "dictation" || phase === "grading") && currentGrading}
+  {:else if (phase === "dictation" && currentGrading) || phase === "grading"}
     <div class="dictation-card">
       <header class="dictation-heading">
         <button
@@ -1288,7 +1294,11 @@
               ? "今日新字词"
               : "复习已学字词"}
         </h2>
-        <strong>{gradingIndex + 1} / {activeGradingItems.length}</strong>
+        <strong>
+          {activeGradingItems.length
+            ? `${gradingIndex + 1} / ${activeGradingItems.length}`
+            : "0 / 0"}
+        </strong>
       </header>
 
       {#if phase === "dictation"}
@@ -1364,7 +1374,7 @@
               class="primary-button compact-action"
               type="button"
               disabled={busy}
-              onclick={() => startGrading(true)}
+              onclick={() => startGrading()}
             >
               完成听写
             </button>
@@ -1387,6 +1397,7 @@
           提前结束听写
         </button>
       {:else}
+        {#if currentGrading}
         <div class="grading-answer" aria-live="polite">
           <span class="grading-label">答案</span>
           <strong class="dictation-answer">{currentGrading.answer}</strong>
@@ -1461,6 +1472,18 @@
             下一个
           </button>
         </div>
+        {:else}
+          <div class="grading-empty">
+            <strong>还没有可核对的内容</strong>
+            <button
+              class="secondary-button compact-action"
+              type="button"
+              onclick={continueDictation}
+            >
+              继续听写
+            </button>
+          </div>
+        {/if}
         <div class="dictation-submit">
           <button
             class="primary-button"
@@ -1966,6 +1989,20 @@
     padding: 20px;
     border-radius: var(--radius-md);
     background: var(--chinese-pale);
+    text-align: center;
+  }
+
+  .grading-empty {
+    display: grid;
+    min-height: 150px;
+    place-items: center;
+    align-content: center;
+    gap: 12px;
+    padding: 20px;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+    color: var(--ink-soft);
+    background: #fffdf9;
     text-align: center;
   }
 
