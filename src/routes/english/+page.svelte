@@ -6,6 +6,11 @@
     findEnglishVoice
   } from "../../lib/dictation-playback";
   import { runDoubleRead } from "../../lib/dictation-cycle";
+  import {
+    markDictationHeard,
+    prepareDictationReviews,
+    selectHeardDictationItems
+  } from "../../lib/dictation-progress";
   import { legacySettingsUrl } from "../../lib/legacy";
   import {
     englishAudioHash,
@@ -123,6 +128,7 @@
   let phase = $state<PageKind>("list");
   let dictationSource = $state<"new" | "review">("new");
   let grading = $state<GradingItem[]>([]);
+  let heardIndexes = $state<number[]>([]);
   let gradingIndex = $state(0);
   let resultMessage = $state("");
   let playbackMode = $state<PlaybackMode>("manual");
@@ -154,13 +160,18 @@
   );
   let currentItems = $derived(itemsByStatus[reviewStatus]);
   let currentPageInfo = $derived(pagesByStatus[reviewStatus]);
-  let currentGrading = $derived(grading[gradingIndex]);
+  let activeGradingItems = $derived(
+    phase === "grading"
+      ? selectHeardDictationItems(grading, heardIndexes)
+      : grading
+  );
+  let currentGrading = $derived(activeGradingItems[gradingIndex]);
   let markedCount = $derived(
-    grading.filter((entry) => entry.correct !== null).length
+    activeGradingItems.filter((entry) => entry.correct !== null).length
   );
   let missingItems = $derived(getMissingGradingItems());
   let allMarked = $derived(
-    grading.length > 0 && missingItems.length === 0
+    activeGradingItems.length > 0 && missingItems.length === 0
   );
   let playbackStatusText = $derived.by(() => {
     if (playbackState === "speaking") {
@@ -188,7 +199,7 @@
   }
 
   function getMissingGradingItems(): MissingGradingItem[] {
-    return grading.flatMap((entry, index) =>
+    return activeGradingItems.flatMap((entry, index) =>
       entry.correct === null
         ? [
             {
@@ -530,6 +541,7 @@
   }
 
   async function speakCurrentOnce(): Promise<void> {
+    const index = gradingIndex;
     const text = currentAnswerText(currentGrading);
     if (!text) return;
     cancelPlayback();
@@ -541,7 +553,23 @@
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
       return;
     }
+    if (
+      phase === "dictation" &&
+      gradingIndex === index &&
+      result.ok
+    ) {
+      recordHeardItem(index);
+    }
     playbackState = "idle";
+  }
+
+  function recordHeardItem(index: number): void {
+    if (phase !== "dictation") return;
+    heardIndexes = markDictationHeard(
+      heardIndexes,
+      index,
+      grading.length
+    );
   }
 
   async function runAutoPlayback(): Promise<void> {
@@ -575,6 +603,7 @@
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
       return;
     }
+    recordHeardItem(index);
 
     const pauseSeconds = dictationPauseSeconds(text);
     playbackState = "waiting";
@@ -669,7 +698,18 @@
   }
 
   function startGrading(): void {
+    if (phase !== "dictation") return;
+    const heardItems = selectHeardDictationItems(grading, heardIndexes);
     cancelPlayback();
+    if (!heardItems.length) {
+      playbackState = playbackMode === "auto" ? "paused" : "idle";
+      autoPaused = playbackMode === "auto";
+      flowCompleted = false;
+      showMissing = false;
+      actionMessage = "";
+      playbackNotice = "请先完整听完至少一项，再结束听写。";
+      return;
+    }
     playbackState = "idle";
     readStage = "idle";
     autoPaused = false;
@@ -679,16 +719,15 @@
     playbackNotice = "";
     phase = "grading";
     gradingIndex = 0;
-    void preloadUpcomingAudio(grading, 0);
+    void preloadUpcomingAudio(heardItems, 0);
   }
 
-  function skipToGrading(): void {
-    if (phase !== "dictation") return;
+  function finishDictationEarly(): void {
     startGrading();
   }
 
   function jumpToMissing(index: number): void {
-    if (index < 0 || index >= grading.length) return;
+    if (index < 0 || index >= activeGradingItems.length) return;
     cancelPlayback();
     playbackMode = "manual";
     autoPaused = false;
@@ -856,6 +895,7 @@
       }
       dictationSource = source;
       grading = data.items.map((item) => ({ ...item, correct: null }));
+      heardIndexes = [];
       gradingIndex = 0;
       resultMessage = "";
       cancelPlayback();
@@ -893,14 +933,15 @@
   }
 
   async function moveDictation(direction: -1 | 1): Promise<void> {
+    const items = activeGradingItems;
     const next = gradingIndex + direction;
-    if (next < 0 || next >= grading.length) return;
+    if (next < 0 || next >= items.length) return;
     cancelPlayback();
     gradingIndex = next;
     playbackNotice = "";
     playbackState = "idle";
     readStage = "idle";
-    void preloadUpcomingAudio(grading, next);
+    void preloadUpcomingAudio(items, next);
     await tick();
     if (phase !== "dictation" || gradingIndex !== next) return;
 
@@ -915,7 +956,7 @@
   async function handleDictationNext(): Promise<void> {
     if (
       playbackMode === "manual" &&
-      gradingIndex === grading.length - 1
+      gradingIndex === activeGradingItems.length - 1
     ) {
       startGrading();
       return;
@@ -925,20 +966,17 @@
 
   async function submitDictation() {
     if (busy || phase !== "grading") return;
-    const missing = getMissingGradingItems();
-    if (missing.length) {
+    const prepared = prepareDictationReviews(grading, heardIndexes);
+    if (!activeGradingItems.length || prepared.missingCount) {
       cancelPlayback();
       showMissing = true;
-      actionMessage = `还有 ${missing.length} 个单词未标记，点下方遗漏项补标。`;
+      actionMessage = `还有 ${prepared.missingCount} 个单词未标记，点下方遗漏项补标。`;
       return;
     }
     cancelPlayback();
     showMissing = false;
     actionMessage = "";
-    const reviews = grading.map((entry) => ({
-      itemId: entry.itemId,
-      result: entry.correct ? "correct" : "incorrect"
-    }));
+    const reviews = prepared.reviews;
     busy = true;
     try {
       for (let index = 0; index < reviews.length; index += 200) {
@@ -954,6 +992,9 @@
         reviews.length - correctCount
       } 个。`;
       phase = "result";
+      heardIndexes = [];
+      grading = [];
+      gradingIndex = 0;
       await loadPage();
     } catch (error) {
       actionMessage =
@@ -976,6 +1017,8 @@
     showMissing = false;
     flowCompleted = false;
     grading = [];
+    heardIndexes = [];
+    gradingIndex = 0;
   }
 
   async function requestExitDictation(): Promise<void> {
@@ -1256,7 +1299,7 @@
               ? "今日新词"
               : "复习已学单词"}
         </h2>
-        <strong>{gradingIndex + 1} / {grading.length}</strong>
+        <strong>{gradingIndex + 1} / {activeGradingItems.length}</strong>
       </header>
 
       {#if phase === "dictation"}
@@ -1326,8 +1369,8 @@
           >
             上一个
           </button>
-          <span>第 {gradingIndex + 1} 个，共 {grading.length} 个</span>
-          {#if playbackMode === "manual" && gradingIndex === grading.length - 1}
+          <span>第 {gradingIndex + 1} 个，共 {activeGradingItems.length} 个</span>
+          {#if playbackMode === "manual" && gradingIndex === activeGradingItems.length - 1}
             <button
               class="primary-button compact-action"
               type="button"
@@ -1339,18 +1382,20 @@
             <button
               class="secondary-button compact-action"
               type="button"
-              disabled={gradingIndex >= grading.length - 1}
+              disabled={gradingIndex >= activeGradingItems.length - 1}
               onclick={handleDictationNext}
             >
               下一个
             </button>
           {/if}
         </div>
-        {#if playbackMode === "auto"}
-          <button class="text-action" type="button" onclick={skipToGrading}>
-            听写完成，开始核对
-          </button>
-        {/if}
+        <button
+          class="text-action"
+          type="button"
+          onclick={finishDictationEarly}
+        >
+          提前结束听写
+        </button>
       {:else}
         <div class="grading-answer" aria-live="polite">
           <span class="grading-label">答案</span>
@@ -1405,11 +1450,11 @@
           >
             上一个
           </button>
-          <span>已标记 {markedCount} / {grading.length}</span>
+          <span>已标记 {markedCount} / {activeGradingItems.length}</span>
           <button
             class="secondary-button compact-action"
             type="button"
-            disabled={gradingIndex >= grading.length - 1}
+            disabled={gradingIndex >= activeGradingItems.length - 1}
             onclick={() => moveDictation(1)}
           >
             下一个
