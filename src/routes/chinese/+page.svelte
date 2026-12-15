@@ -354,7 +354,10 @@
     });
   }
 
-  async function playDictationSpeech(text: string): Promise<PlaybackResult> {
+  async function playDictationSpeech(
+    text: string,
+    onReadStarted?: () => void
+  ): Promise<PlaybackResult> {
     if (!text) {
       return { ok: false, message: "当前字词缺少可朗读内容。" };
     }
@@ -367,6 +370,7 @@
     const outcome = await runDoubleRead({
       playOnce: async (round) => {
         if (token !== speechToken) return { ok: false, cancelled: true };
+        if (round === 1) onReadStarted?.();
         readStage = round === 1 ? "read1" : "read2";
         playbackState = "speaking";
         countdownSeconds = null;
@@ -528,7 +532,11 @@
     cancelPlayback();
     playbackNotice = "";
     playbackState = "speaking";
-    const result = await playDictationSpeech(text);
+    const result = await playDictationSpeech(text, () => {
+      if (phase === "dictation" && gradingIndex === index) {
+        recordHeardItem(index);
+      }
+    });
     if (result.cancelled) return;
     if (!result.ok) {
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
@@ -538,9 +546,6 @@
       phase === "dictation" &&
       gradingIndex === index &&
       result.ok;
-    if (completedCurrent) {
-      recordHeardItem(index);
-    }
     playbackState = "idle";
     if (completedCurrent && index === grading.length - 1) {
       startGrading();
@@ -572,7 +577,15 @@
     playbackState = "speaking";
     countdownSeconds = null;
     playbackNotice = "";
-    const result = await playDictationSpeech(text);
+    const result = await playDictationSpeech(text, () => {
+      if (
+        phase === "dictation" &&
+        playbackMode === "auto" &&
+        gradingIndex === index
+      ) {
+        recordHeardItem(index);
+      }
+    });
     if (
       result.cancelled ||
       phase !== "dictation" ||
@@ -587,8 +600,6 @@
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
       return;
     }
-    recordHeardItem(index);
-
     const pauseSeconds = dictationPauseSeconds(text);
     playbackState = "waiting";
     const intervalCompleted = await waitForDictationInterval(
