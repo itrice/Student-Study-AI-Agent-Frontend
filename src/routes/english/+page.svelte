@@ -355,7 +355,8 @@
 
   async function playDictationSpeech(
     text: string,
-    onReadStarted?: () => void
+    onReadStarted?: () => void,
+    rounds = 2
   ): Promise<PlaybackResult> {
     if (!text) {
       return { ok: false, message: "当前单词缺少可朗读内容。" };
@@ -367,6 +368,7 @@
     let activeSource: "prebuilt" | "browser" = preferred;
 
     const outcome = await runDoubleRead({
+      rounds,
       playOnce: async (round) => {
         if (token !== speechToken) return { ok: false, cancelled: true };
         if (round === 1) onReadStarted?.();
@@ -524,18 +526,22 @@
     playbackNotice = message;
   }
 
-  async function speakCurrentOnce(): Promise<void> {
+  async function speakCurrentOnce(rounds = 2): Promise<void> {
     const index = gradingIndex;
     const text = currentAnswerText(currentGrading);
     if (!text) return;
     cancelPlayback();
     playbackNotice = "";
     playbackState = "speaking";
-    const result = await playDictationSpeech(text, () => {
-      if (phase === "dictation" && gradingIndex === index) {
-        recordHeardItem(index);
-      }
-    });
+    const result = await playDictationSpeech(
+      text,
+      () => {
+        if (phase === "dictation" && gradingIndex === index) {
+          recordHeardItem(index);
+        }
+      },
+      rounds
+    );
     if (result.cancelled) return;
     if (!result.ok) {
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
@@ -680,7 +686,7 @@
   async function handleReadCurrent(): Promise<void> {
     if (!currentGrading || busy) return;
     if (phase === "grading") {
-      await speakCurrentOnce();
+      await speakCurrentOnce(1);
       return;
     }
     if (playbackMode === "auto" && !autoPaused && !flowCompleted) {
@@ -727,7 +733,7 @@
   async function speak(text: string) {
     if (!text) return;
     actionMessage = "";
-    const result = await playDictationSpeech(text);
+    const result = await playDictationSpeech(text, undefined, 1);
     if (result.cancelled) return;
     if (!result.ok) actionMessage = result.message || "朗读失败，请重试。";
   }
@@ -1336,14 +1342,11 @@
               </button>
             </div>
           </div>
-          <button
-            class="read-current-button"
-            type="button"
-            onclick={handleReadCurrent}
-            disabled={busy}
-          >
-            朗读当前单词
-          </button>
+          {#if playbackStatusText}
+            <span class="playback-status" aria-live="polite">
+              {playbackStatusText}
+            </span>
+          {/if}
           {#if playbackMode === "auto"}
             <button
               class="pause-playback-button"
@@ -1360,16 +1363,26 @@
             </button>
           {/if}
         </div>
-        {#if playbackStatusText}
-          <p class="playback-status" aria-live="polite">
-            {playbackStatusText}
-          </p>
-        {/if}
         {#if playbackNotice}
           <p class="playback-notice" role="alert">{playbackNotice}</p>
         {/if}
         <div class="dictation-prompt">
-          <p>{currentGrading.prompt}</p>
+          <div class="dictation-prompt-word">
+            <p>{currentGrading.prompt}</p>
+            <button
+              class="inline-speak-button"
+              type="button"
+              onclick={handleReadCurrent}
+              disabled={busy}
+              aria-label="朗读当前单词"
+              title="朗读当前单词"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9v6h4l5 4V5L8 9H4Z"></path>
+                <path d="M16 8.2a5 5 0 0 1 0 7.6M18.6 5.6a8.5 8.5 0 0 1 0 12.8"></path>
+              </svg>
+            </button>
+          </div>
         </div>
         <div class="dictation-nav">
           <button
@@ -1402,7 +1415,7 @@
           {/if}
         </div>
         <button
-          class="text-action"
+          class="secondary-button compact-action early-finish-button"
           type="button"
           onclick={finishDictationEarly}
         >
@@ -1411,27 +1424,26 @@
       {:else}
         {#if currentGrading}
         <div class="grading-answer" aria-live="polite">
-          <span class="grading-label">答案</span>
-          <strong class="dictation-answer">{currentGrading.answer}</strong>
+          <div class="grading-answer-word">
+            <strong class="dictation-answer">{currentGrading.answer}</strong>
+            <button
+              class="inline-speak-button"
+              type="button"
+              onclick={handleReadCurrent}
+              disabled={busy}
+              aria-label="朗读当前单词"
+              title="朗读当前单词"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9v6h4l5 4V5L8 9H4Z"></path>
+                <path d="M16 8.2a5 5 0 0 1 0 7.6M18.6 5.6a8.5 8.5 0 0 1 0 12.8"></path>
+              </svg>
+            </button>
+          </div>
           {#if currentGrading.phonetic}
             <small class="grading-detail">{currentGrading.phonetic}</small>
           {/if}
           <small class="grading-detail">{currentGrading.meaning}</small>
-        </div>
-        <div class="grading-toolbar">
-          <button
-            class="read-current-button"
-            type="button"
-            onclick={handleReadCurrent}
-            disabled={busy}
-          >
-            朗读当前单词
-          </button>
-          {#if playbackStatusText}
-            <span class="playback-status" aria-live="polite">
-              {playbackStatusText}
-            </span>
-          {/if}
         </div>
         {#if playbackNotice}
           <p class="playback-notice" role="alert">{playbackNotice}</p>
@@ -1442,7 +1454,8 @@
             class="mark-correct"
             class:active={currentGrading.correct === true}
             aria-pressed={currentGrading.correct === true}
-            onclick={() => markCurrent(true)}
+            onclick={() =>
+              markCurrent(currentGrading.correct === true ? null : true)}
           >
             正确
           </button>
@@ -1451,18 +1464,10 @@
             class="mark-incorrect"
             class:active={currentGrading.correct === false}
             aria-pressed={currentGrading.correct === false}
-            onclick={() => markCurrent(false)}
+            onclick={() =>
+              markCurrent(currentGrading.correct === false ? null : false)}
           >
             错误
-          </button>
-          <button
-            type="button"
-            class="mark-unknown"
-            class:active={currentGrading.correct === null}
-            aria-pressed={currentGrading.correct === null}
-            onclick={() => markCurrent(null)}
-          >
-            未选择
           </button>
         </div>
         <div class="dictation-nav">
@@ -1915,7 +1920,6 @@
   }
 
   .playback-modes button,
-  .read-current-button,
   .pause-playback-button {
     min-height: 36px;
     padding: 0 12px;
@@ -1934,30 +1938,24 @@
     box-shadow: 0 1px 5px rgba(61, 57, 45, 0.08);
   }
 
-  .read-current-button,
   .pause-playback-button {
     border-color: var(--line);
     color: var(--ink);
     background: #ffffff;
   }
 
-  .read-current-button {
-    border-color: var(--english-ink);
-    color: var(--english-ink);
-  }
-
   .playback-modes button:disabled,
-  .read-current-button:disabled,
   .pause-playback-button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
   }
 
   .playback-status {
-    margin: -6px 0 0;
+    justify-self: end;
+    margin: 0;
     color: var(--ink-soft);
-    font-size: 0.74rem;
-    text-align: center;
+    font-size: 0.72rem;
+    text-align: right;
   }
 
   .playback-notice {
@@ -1989,6 +1987,15 @@
     font-size: clamp(1rem, 3vw, 2rem);
     line-height: 1.15;
     letter-spacing: 0.04em;
+  }
+
+  .dictation-prompt-word {
+    display: inline-flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
   }
 
   .dictation-answer {
@@ -2024,11 +2031,42 @@
     text-align: center;
   }
 
-  .grading-label {
+  .grading-answer-word {
+    display: inline-flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .inline-speak-button {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 999px;
     color: var(--english-ink);
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.16em;
+    background: #ffffff;
+    cursor: pointer;
+  }
+
+  .inline-speak-button svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .inline-speak-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   .grading-detail {
@@ -2036,25 +2074,13 @@
     font-size: 0.82rem;
   }
 
-  .grading-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .text-action {
-    min-height: 36px;
-    border: 0;
-    color: var(--english-ink);
-    background: transparent;
-    cursor: pointer;
-    font-weight: 700;
+  .early-finish-button {
+    align-self: center;
   }
 
   .dictation-marks {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
@@ -2078,12 +2104,6 @@
     border-color: var(--error);
     color: var(--error);
     background: #fdeeeb;
-  }
-
-  .dictation-marks .mark-unknown.active {
-    border-color: var(--line-strong);
-    color: var(--ink-soft);
-    background: var(--paper-deep);
   }
 
   .dictation-submit {
@@ -2336,7 +2356,6 @@
       justify-content: space-between;
     }
 
-    .read-current-button,
     .pause-playback-button {
       padding: 0 8px;
     }
