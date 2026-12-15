@@ -162,10 +162,6 @@
       ? selectHeardDictationItems(grading, heardIndexes)
       : grading
   );
-  let allItemsHeard = $derived(
-    grading.length > 0 &&
-      !hasUnheardDictationItems(grading.length, heardIndexes)
-  );
   let currentGrading = $derived(activeGradingItems[gradingIndex]);
   let markedCount = $derived(
     activeGradingItems.filter((entry) => entry.correct !== null).length
@@ -537,14 +533,17 @@
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
       return;
     }
-    if (
+    const completedCurrent =
       phase === "dictation" &&
       gradingIndex === index &&
-      result.ok
-    ) {
+      result.ok;
+    if (completedCurrent) {
       recordHeardItem(index);
     }
     playbackState = "idle";
+    if (completedCurrent && index === grading.length - 1) {
+      startGrading();
+    }
   }
 
   function recordHeardItem(index: number): void {
@@ -1365,8 +1364,8 @@
             <button
               class="primary-button compact-action"
               type="button"
-              disabled={busy || !allItemsHeard}
-              onclick={() => startGrading()}
+              disabled={busy}
+              onclick={() => startGrading(true)}
             >
               完成听写
             </button>
