@@ -7,6 +7,7 @@
   } from "../../lib/dictation-playback";
   import { runDoubleRead } from "../../lib/dictation-cycle";
   import {
+    hasUnheardDictationItems,
     markDictationHeard,
     prepareDictationReviews,
     selectHeardDictationItems
@@ -100,11 +101,6 @@
     correct: boolean | null;
   }
 
-  interface MissingGradingItem {
-    index: number;
-    answer: string;
-  }
-
   let loading = $state(true);
   let busy = $state(false);
   let configurationIssue = $state("");
@@ -136,11 +132,12 @@
   let autoPaused = $state(false);
   let playbackNotice = $state("");
   let countdownSeconds = $state<number | null>(null);
-  let showMissing = $state(false);
+  let showUnfinishedSubmitConfirm = $state(false);
   let flowCompleted = $state(false);
   let showExitConfirm = $state(false);
   let returnButton = $state<HTMLButtonElement | null>(null);
   let continueExitButton = $state<HTMLButtonElement | null>(null);
+  let cancelUnfinishedSubmitButton = $state<HTMLButtonElement | null>(null);
   let requestId = 0;
   let speechToken = 0;
   let playbackCleanup: (() => void) | null = null;
@@ -168,10 +165,6 @@
   let markedCount = $derived(
     activeGradingItems.filter((entry) => entry.correct !== null).length
   );
-  let missingItems = $derived(getMissingGradingItems());
-  let allMarked = $derived(
-    activeGradingItems.length > 0 && missingItems.length === 0
-  );
   let playbackStatusText = $derived.by(() => {
     if (playbackState === "speaking") {
       return readStage === "read2" ? "正在第 2 遍朗读" : "正在播放";
@@ -197,19 +190,6 @@
 
   function currentAnswerText(item: GradingItem | undefined): string {
     return (item?.answer || item?.term || "").trim();
-  }
-
-  function getMissingGradingItems(): MissingGradingItem[] {
-    return activeGradingItems.flatMap((entry, index) =>
-      entry.correct === null
-        ? [
-            {
-              index,
-              answer: currentAnswerText(entry)
-            }
-          ]
-        : []
-    );
   }
 
   function speechSupported(): boolean {
@@ -374,7 +354,11 @@
     });
   }
 
-  async function playDictationSpeech(text: string): Promise<PlaybackResult> {
+  async function playDictationSpeech(
+    text: string,
+    onReadStarted?: () => void,
+    rounds = 2
+  ): Promise<PlaybackResult> {
     if (!text) {
       return { ok: false, message: "当前字词缺少可朗读内容。" };
     }
@@ -385,8 +369,10 @@
     let activeSource: "prebuilt" | "browser" = preferred;
 
     const outcome = await runDoubleRead({
+      rounds,
       playOnce: async (round) => {
         if (token !== speechToken) return { ok: false, cancelled: true };
+        if (round === 1) onReadStarted?.();
         readStage = round === 1 ? "read1" : "read2";
         playbackState = "speaking";
         countdownSeconds = null;
@@ -541,27 +527,35 @@
     playbackNotice = message;
   }
 
-  async function speakCurrentOnce(): Promise<void> {
+  async function speakCurrentOnce(rounds = 2): Promise<void> {
     const index = gradingIndex;
     const text = currentAnswerText(currentGrading);
     if (!text) return;
     cancelPlayback();
     playbackNotice = "";
     playbackState = "speaking";
-    const result = await playDictationSpeech(text);
+    const result = await playDictationSpeech(
+      text,
+      () => {
+        if (phase === "dictation" && gradingIndex === index) {
+          recordHeardItem(index);
+        }
+      },
+      rounds
+    );
     if (result.cancelled) return;
     if (!result.ok) {
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
       return;
     }
-    if (
+    const completedCurrent =
       phase === "dictation" &&
       gradingIndex === index &&
-      result.ok
-    ) {
-      recordHeardItem(index);
-    }
+      result.ok;
     playbackState = "idle";
+    if (completedCurrent && index === grading.length - 1) {
+      startGrading();
+    }
   }
 
   function recordHeardItem(index: number): void {
@@ -589,7 +583,15 @@
     playbackState = "speaking";
     countdownSeconds = null;
     playbackNotice = "";
-    const result = await playDictationSpeech(text);
+    const result = await playDictationSpeech(text, () => {
+      if (
+        phase === "dictation" &&
+        playbackMode === "auto" &&
+        gradingIndex === index
+      ) {
+        recordHeardItem(index);
+      }
+    });
     if (
       result.cancelled ||
       phase !== "dictation" ||
@@ -604,8 +606,6 @@
       reportPlaybackFailure(result.message || "朗读失败，请重试。");
       return;
     }
-    recordHeardItem(index);
-
     const pauseSeconds = dictationPauseSeconds(text);
     playbackState = "waiting";
     const intervalCompleted = await waitForDictationInterval(
@@ -647,7 +647,7 @@
     playbackState = "idle";
     playbackNotice = "";
     flowCompleted = false;
-    showMissing = false;
+    showUnfinishedSubmitConfirm = false;
     await runAutoPlayback();
   }
 
@@ -687,7 +687,7 @@
   async function handleReadCurrent(): Promise<void> {
     if (!currentGrading || busy) return;
     if (phase === "grading") {
-      await speakCurrentOnce();
+      await speakCurrentOnce(1);
       return;
     }
     if (playbackMode === "auto" && !autoPaused && !flowCompleted) {
@@ -702,20 +702,11 @@
     if (phase !== "dictation") return;
     const heardItems = selectHeardDictationItems(grading, heardIndexes);
     cancelPlayback();
-    if (!heardItems.length) {
-      playbackState = playbackMode === "auto" ? "paused" : "idle";
-      autoPaused = playbackMode === "auto";
-      flowCompleted = false;
-      showMissing = false;
-      actionMessage = "";
-      playbackNotice = "请先完整听完至少一项，再结束听写。";
-      return;
-    }
     playbackState = "idle";
     readStage = "idle";
     autoPaused = false;
     flowCompleted = true;
-    showMissing = false;
+    showUnfinishedSubmitConfirm = false;
     actionMessage = "";
     playbackNotice = "";
     phase = "grading";
@@ -727,23 +718,23 @@
     startGrading();
   }
 
-  function jumpToMissing(index: number): void {
-    if (index < 0 || index >= activeGradingItems.length) return;
+  function continueDictation(): void {
+    if (phase !== "grading" || activeGradingItems.length) return;
     cancelPlayback();
-    playbackMode = "manual";
     autoPaused = false;
     playbackState = "idle";
-    phase = "grading";
-    gradingIndex = index;
-    flowCompleted = true;
-    showMissing = false;
+    flowCompleted = false;
+    showUnfinishedSubmitConfirm = false;
+    actionMessage = "";
     playbackNotice = "";
+    gradingIndex = 0;
+    phase = "dictation";
   }
 
   async function speak(text: string) {
     if (!text) return;
     actionMessage = "";
-    const result = await playDictationSpeech(text);
+    const result = await playDictationSpeech(text, undefined, 1);
     if (result.cancelled) return;
     if (!result.ok) actionMessage = result.message || "朗读失败，请重试。";
   }
@@ -906,7 +897,7 @@
       readStage = "idle";
       autoPaused = false;
       playbackNotice = "";
-      showMissing = false;
+      showUnfinishedSubmitConfirm = false;
       flowCompleted = false;
       showExitConfirm = false;
       phase = "dictation";
@@ -919,18 +910,12 @@
     }
   }
 
-  function markCurrent(correct: boolean) {
+  function markCurrent(correct: boolean | null) {
     if (phase !== "grading") return;
     const current = currentGrading;
     if (!current) return;
     current.correct = correct;
-    if (actionMessage.startsWith("还有 ")) {
-      const remaining = getMissingGradingItems();
-      actionMessage = remaining.length
-        ? `还有 ${remaining.length} 个字词未标记`
-        : "遗漏已补齐，可以提交了。";
-    }
-    if (allMarked) showMissing = false;
+    if (correct !== null) actionMessage = "";
   }
 
   async function moveDictation(direction: -1 | 1): Promise<void> {
@@ -968,14 +953,42 @@
   async function submitDictation() {
     if (busy || phase !== "grading") return;
     const prepared = prepareDictationReviews(grading, heardIndexes);
-    if (!activeGradingItems.length || prepared.missingCount) {
-      cancelPlayback();
-      showMissing = true;
-      actionMessage = `还有 ${prepared.missingCount} 个字词未标记，点下方遗漏项补标。`;
+    if (!prepared.reviews.length) {
+      actionMessage = activeGradingItems.length
+        ? "请至少标记一个已听完项，再提交。"
+        : "还没有可提交的内容，请继续听写。";
+      return;
+    }
+    actionMessage = "";
+    if (hasUnheardDictationItems(grading.length, heardIndexes)) {
+      showUnfinishedSubmitConfirm = true;
+      await tick();
+      cancelUnfinishedSubmitButton?.focus();
+      return;
+    }
+    await performDictationSubmit();
+  }
+
+  function cancelUnfinishedSubmit(): void {
+    showUnfinishedSubmitConfirm = false;
+  }
+
+  async function confirmUnfinishedSubmit(): Promise<void> {
+    showUnfinishedSubmitConfirm = false;
+    await performDictationSubmit();
+  }
+
+  async function performDictationSubmit(): Promise<void> {
+    if (busy || phase !== "grading") return;
+    const prepared = prepareDictationReviews(grading, heardIndexes);
+    if (!prepared.reviews.length) {
+      actionMessage = activeGradingItems.length
+        ? "请至少标记一个已听完项，再提交。"
+        : "还没有可提交的内容，请继续听写。";
       return;
     }
     cancelPlayback();
-    showMissing = false;
+    showUnfinishedSubmitConfirm = false;
     actionMessage = "";
     const reviews = prepared.reviews;
     busy = true;
@@ -1015,7 +1028,7 @@
     playbackNotice = "";
     playbackState = "idle";
     countdownSeconds = null;
-    showMissing = false;
+    showUnfinishedSubmitConfirm = false;
     flowCompleted = false;
     grading = [];
     heardIndexes = [];
@@ -1280,7 +1293,7 @@
         </div>
       {/if}
     </div>
-  {:else if (phase === "dictation" || phase === "grading") && currentGrading}
+  {:else if (phase === "dictation" && currentGrading) || phase === "grading"}
     <div class="dictation-card">
       <header class="dictation-heading">
         <button
@@ -1298,7 +1311,11 @@
               ? "今日新字词"
               : "复习已学字词"}
         </h2>
-        <strong>{gradingIndex + 1} / {activeGradingItems.length}</strong>
+        <strong>
+          {activeGradingItems.length
+            ? `${gradingIndex + 1} / ${activeGradingItems.length}`
+            : "0 / 0"}
+        </strong>
       </header>
 
       {#if phase === "dictation"}
@@ -1324,14 +1341,11 @@
               </button>
             </div>
           </div>
-          <button
-            class="read-current-button"
-            type="button"
-            onclick={handleReadCurrent}
-            disabled={busy}
-          >
-            朗读当前字词
-          </button>
+          {#if playbackStatusText}
+            <span class="playback-status" aria-live="polite">
+              {playbackStatusText}
+            </span>
+          {/if}
           {#if playbackMode === "auto"}
             <button
               class="pause-playback-button"
@@ -1348,16 +1362,26 @@
             </button>
           {/if}
         </div>
-        {#if playbackStatusText}
-          <p class="playback-status" aria-live="polite">
-            {playbackStatusText}
-          </p>
-        {/if}
         {#if playbackNotice}
           <p class="playback-notice" role="alert">{playbackNotice}</p>
         {/if}
         <div class="dictation-prompt">
-          <p>{currentGrading.prompt}</p>
+          <div class="dictation-prompt-word">
+            <p>{currentGrading.prompt}</p>
+            <button
+              class="inline-speak-button"
+              type="button"
+              onclick={handleReadCurrent}
+              disabled={busy}
+              aria-label="朗读当前字词"
+              title="朗读当前字词"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9v6h4l5 4V5L8 9H4Z"></path>
+                <path d="M16 8.2a5 5 0 0 1 0 7.6M18.6 5.6a8.5 8.5 0 0 1 0 12.8"></path>
+              </svg>
+            </button>
+          </div>
         </div>
         <div class="dictation-nav">
           <button
@@ -1373,7 +1397,8 @@
             <button
               class="primary-button compact-action"
               type="button"
-              onclick={startGrading}
+              disabled={busy}
+              onclick={() => startGrading()}
             >
               完成听写
             </button>
@@ -1389,35 +1414,35 @@
           {/if}
         </div>
         <button
-          class="text-action"
+          class="secondary-button compact-action early-finish-button"
           type="button"
           onclick={finishDictationEarly}
         >
           提前结束听写
         </button>
       {:else}
+        {#if currentGrading}
         <div class="grading-answer" aria-live="polite">
-          <span class="grading-label">答案</span>
-          <strong class="dictation-answer">{currentGrading.answer}</strong>
+          <div class="grading-answer-word">
+            <strong class="dictation-answer">{currentGrading.answer}</strong>
+            <button
+              class="inline-speak-button"
+              type="button"
+              onclick={handleReadCurrent}
+              disabled={busy}
+              aria-label="朗读当前字词"
+              title="朗读当前字词"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9v6h4l5 4V5L8 9H4Z"></path>
+                <path d="M16 8.2a5 5 0 0 1 0 7.6M18.6 5.6a8.5 8.5 0 0 1 0 12.8"></path>
+              </svg>
+            </button>
+          </div>
           {#if currentGrading.pinyin}
             <small class="grading-detail">{currentGrading.pinyin}</small>
           {/if}
           <small class="grading-detail">{currentGrading.meaning}</small>
-        </div>
-        <div class="grading-toolbar">
-          <button
-            class="read-current-button"
-            type="button"
-            onclick={handleReadCurrent}
-            disabled={busy}
-          >
-            朗读当前字词
-          </button>
-          {#if playbackStatusText}
-            <span class="playback-status" aria-live="polite">
-              {playbackStatusText}
-            </span>
-          {/if}
         </div>
         {#if playbackNotice}
           <p class="playback-notice" role="alert">{playbackNotice}</p>
@@ -1425,19 +1450,23 @@
         <div class="dictation-marks" aria-label="标记当前字词">
           <button
             type="button"
+            class="mark-correct"
             class:active={currentGrading.correct === true}
             aria-pressed={currentGrading.correct === true}
-            onclick={() => markCurrent(true)}
+            onclick={() =>
+              markCurrent(currentGrading.correct === true ? null : true)}
           >
-            对
+            正确
           </button>
           <button
             type="button"
+            class="mark-incorrect"
             class:active={currentGrading.correct === false}
             aria-pressed={currentGrading.correct === false}
-            onclick={() => markCurrent(false)}
+            onclick={() =>
+              markCurrent(currentGrading.correct === false ? null : false)}
           >
-            错
+            错误
           </button>
         </div>
         <div class="dictation-nav">
@@ -1459,28 +1488,17 @@
             下一个
           </button>
         </div>
-        {#if showMissing && missingItems.length}
-          <section class="missing-panel" aria-labelledby="missing-title">
-            <div>
-              <h3 id="missing-title">
-                还有 {missingItems.length} 个字词未标记
-              </h3>
-              <p>点击遗漏项返回对应字词补标。</p>
-            </div>
-            <div class="missing-list">
-              {#each missingItems as item}
-                <button
-                  type="button"
-                  onclick={() => jumpToMissing(item.index)}
-                >
-                  <span>第 {item.index + 1} 个</span>
-                  <strong>{item.answer}</strong>
-                </button>
-              {/each}
-            </div>
-          </section>
-        {:else if allMarked}
-          <p class="completion-ready">全部字词已标记，请核对后提交。</p>
+        {:else}
+          <div class="grading-empty">
+            <strong>还没有可核对的内容</strong>
+            <button
+              class="secondary-button compact-action"
+              type="button"
+              onclick={continueDictation}
+            >
+              继续听写
+            </button>
+          </div>
         {/if}
         <div class="dictation-submit">
           <button
@@ -1494,6 +1512,43 @@
         </div>
       {/if}
     </div>
+    {#if showUnfinishedSubmitConfirm}
+      <div class="exit-backdrop">
+        <div
+          class="exit-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unfinished-submit-title"
+          tabindex="-1"
+          onkeydown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelUnfinishedSubmit();
+            }
+          }}
+        >
+          <h2 id="unfinished-submit-title">还未听写完成，是否继续提交</h2>
+          <p>继续后只提交已明确标记的项目。</p>
+          <div class="exit-actions">
+            <button
+              class="secondary-button"
+              type="button"
+              bind:this={cancelUnfinishedSubmitButton}
+              onclick={cancelUnfinishedSubmit}
+            >
+              取消
+            </button>
+            <button
+              class="primary-button"
+              type="button"
+              onclick={confirmUnfinishedSubmit}
+            >
+              继续提交
+            </button>
+          </div>
+        </div>
+      </div>
+    {/if}
     {#if showExitConfirm}
       <div class="exit-backdrop">
         <div
@@ -1864,7 +1919,6 @@
   }
 
   .playback-modes button,
-  .read-current-button,
   .pause-playback-button {
     min-height: 36px;
     padding: 0 12px;
@@ -1883,30 +1937,24 @@
     box-shadow: 0 1px 5px rgba(61, 57, 45, 0.08);
   }
 
-  .read-current-button,
   .pause-playback-button {
     border-color: var(--line);
     color: var(--ink);
     background: #ffffff;
   }
 
-  .read-current-button {
-    border-color: var(--chinese-ink);
-    color: var(--chinese-ink);
-  }
-
   .playback-modes button:disabled,
-  .read-current-button:disabled,
   .pause-playback-button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
   }
 
   .playback-status {
-    margin: -6px 0 0;
+    justify-self: end;
+    margin: 0;
     color: var(--ink-soft);
-    font-size: 0.74rem;
-    text-align: center;
+    font-size: 0.72rem;
+    text-align: right;
   }
 
   .playback-notice {
@@ -1937,6 +1985,15 @@
     letter-spacing: 0.04em;
   }
 
+  .dictation-prompt-word {
+    display: inline-flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
   .dictation-answer {
     font-size: 1.8rem;
   }
@@ -1953,11 +2010,56 @@
     text-align: center;
   }
 
-  .grading-label {
+  .grading-empty {
+    display: grid;
+    min-height: 150px;
+    place-items: center;
+    align-content: center;
+    gap: 12px;
+    padding: 20px;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+    color: var(--ink-soft);
+    background: #fffdf9;
+    text-align: center;
+  }
+
+  .grading-answer-word {
+    display: inline-flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .inline-speak-button {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 999px;
     color: var(--chinese-ink);
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.16em;
+    background: #ffffff;
+    cursor: pointer;
+  }
+
+  .inline-speak-button svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .inline-speak-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   .grading-detail {
@@ -1965,20 +2067,8 @@
     font-size: 0.82rem;
   }
 
-  .grading-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .text-action {
-    min-height: 36px;
-    border: 0;
-    color: var(--chinese-ink);
-    background: transparent;
-    cursor: pointer;
-    font-weight: 700;
+  .early-finish-button {
+    align-self: center;
   }
 
   .dictation-marks {
@@ -1997,13 +2087,13 @@
     font-weight: 800;
   }
 
-  .dictation-marks button:first-child.active {
+  .dictation-marks .mark-correct.active {
     border-color: var(--success);
     color: var(--success);
     background: var(--success-pale);
   }
 
-  .dictation-marks button:last-child.active {
+  .dictation-marks .mark-incorrect.active {
     border-color: var(--error);
     color: var(--error);
     background: #fdeeeb;
@@ -2012,66 +2102,6 @@
   .dictation-submit {
     display: flex;
     justify-content: flex-end;
-  }
-
-  .missing-panel {
-    display: grid;
-    gap: 8px;
-    padding: 10px;
-    border: 1px solid #f3ddbf;
-    border-radius: 9px;
-    background: #fff4e6;
-  }
-
-  .missing-panel h3,
-  .missing-panel p {
-    margin: 0;
-  }
-
-  .missing-panel h3 {
-    color: #a9702a;
-    font-size: 0.88rem;
-  }
-
-  .missing-panel p {
-    margin-top: 2px;
-    color: var(--ink-soft);
-    font-size: 0.72rem;
-  }
-
-  .missing-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .missing-list button {
-    display: inline-flex;
-    min-height: 34px;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 9px;
-    border: 1px solid #f3ddbf;
-    border-radius: 7px;
-    color: var(--ink);
-    background: #ffffff;
-    cursor: pointer;
-  }
-
-  .missing-list span {
-    color: var(--ink-soft);
-    font-size: 0.68rem;
-  }
-
-  .missing-list strong {
-    font-size: 0.82rem;
-  }
-
-  .completion-ready {
-    margin: 0;
-    color: var(--success);
-    font-size: 0.8rem;
-    text-align: center;
   }
 
   .exit-backdrop {
@@ -2319,7 +2349,6 @@
       justify-content: space-between;
     }
 
-    .read-current-button,
     .pause-playback-button {
       padding: 0 8px;
     }

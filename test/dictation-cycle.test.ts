@@ -73,3 +73,13 @@ test("切换字词后重新开始完整双次朗读", async () => {
   assert.deepEqual(first.plays, [1, 2]);
   assert.deepEqual(second.plays, [1, 2]);
 });
+
+test("核对页单次播放只朗读一遍且不等待第二遍间隔", async () => {
+  const log: FakeClockLog = { plays: [], gaps: [] };
+  const clock = createClock(log);
+  const result = await runDoubleRead({ ...clock, rounds: 1 });
+  assert.equal(result.ok, true);
+  assert.equal(result.rounds, 1);
+  assert.deepEqual(log.plays, [1]);
+  assert.deepEqual(log.gaps, []);
+});
