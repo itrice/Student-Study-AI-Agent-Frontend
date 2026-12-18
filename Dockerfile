@@ -2,7 +2,7 @@ FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
 
-ARG VITE_LEGACY_APP_URL=http://student-study-ai-agent.home.arpa
+ARG VITE_LEGACY_APP_URL=http://xiaoan-backend.home.arpa
 ENV VITE_LEGACY_APP_URL=${VITE_LEGACY_APP_URL}
 
 RUN npm install --global pnpm@11.25.0
