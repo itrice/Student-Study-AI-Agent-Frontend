@@ -749,6 +749,94 @@ main {
   display: none;
 }
 
+.header-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.student-switcher {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.student-switcher select {
+  max-width: 150px;
+  min-height: 38px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  background: var(--card);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.logout-button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.logout-button:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--card);
+}
+
+.site-shell.is-public .topbar > span {
+  display: none;
+}
+
+.site-shell.is-public .topbar {
+  grid-template-columns: auto 1fr auto;
+}
+
+.app-error {
+  margin: 16px auto 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  color: #8a3e2e;
+  background: var(--error-pale);
+  text-align: center;
+}
+
+.app-loading {
+  display: grid;
+  min-height: 58vh;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  color: var(--ink-soft);
+}
+
+.loading-dot {
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--english-pale);
+  border-top-color: var(--english-ink);
+  border-radius: 50%;
+  animation: app-loading-spin 800ms linear infinite;
+}
+
+@keyframes app-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (max-width: 900px) {
   .site-shell {
     width: min(100% - 32px, 760px);
@@ -765,6 +853,14 @@ main {
 
   .desktop-nav a {
     padding: 0 10px;
+  }
+
+  .student-switcher > span {
+    display: none;
+  }
+
+  .student-switcher select {
+    max-width: 128px;
   }
 
   .today-card {
@@ -825,6 +921,19 @@ main {
   .parent-link {
     padding: 0 11px;
     font-size: 0.88rem;
+  }
+
+  .header-actions {
+    gap: 5px;
+  }
+
+  .student-switcher select {
+    max-width: 112px;
+    padding-left: 8px;
+  }
+
+  .logout-button {
+    padding: 0 9px;
   }
 
   main {

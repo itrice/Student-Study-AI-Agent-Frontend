@@ -1,6 +1,8 @@
-const CACHE_NAME = "student-web-shell-v2";
+const CACHE_NAME = "student-web-shell-v3";
 const APP_SHELL = [
   "/",
+  "/login",
+  "/register",
   "/practice",
   "/mistakes",
   "/profile",
@@ -15,6 +17,28 @@ const APP_SHELL = [
   "/icons/icon-192.png",
   "/icons/icon-512.png"
 ];
+
+const PRIVATE_CACHE_CLEAR_MESSAGE = "xiaoan:clear-private-caches";
+
+function isPrivateResponse(response) {
+  const cacheControl = String(
+    response.headers.get("cache-control") || ""
+  ).toLowerCase();
+  return cacheControl.includes("private") || cacheControl.includes("no-store");
+}
+
+async function clearPrivateCaches() {
+  const keys = await caches.keys();
+  await Promise.all(
+    keys
+      .filter(
+        (key) =>
+          key.startsWith("student-web-private-") ||
+          key.startsWith("xiaoan-private-")
+      )
+      .map((key) => caches.delete(key))
+  );
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -38,6 +62,11 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== PRIVATE_CACHE_CLEAR_MESSAGE) return;
+  event.waitUntil(clearPrivateCaches());
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
@@ -57,8 +86,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          if (!isPrivateResponse(response)) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((cached) => cached || caches.match("/")))
@@ -71,7 +102,7 @@ self.addEventListener("fetch", (event) => {
       (cached) =>
         cached ||
         fetch(request).then((response) => {
-          if (response.ok) {
+          if (response.ok && !isPrivateResponse(response)) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
