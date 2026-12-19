@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "app": {
-    "name": "student-study-ai-agent-frontend",
-    "deployment": "student-study-ai-agent-frontend",
+    "name": "xiaoan-web",
+    "deployment": "xiaoan-web",
     "container": "web"
   },
   "ci": {
@@ -11,24 +11,24 @@
     "testCommand": "pnpm check && pnpm build && pnpm check:pwa"
   },
   "image": {
-    "name": "ghcr.io/itrice/student-study-ai-agent-frontend",
+    "name": "ghcr.io/itrice/xiaoan-web",
     "context": ".",
     "dockerfile": "Dockerfile",
-    "pullSecret": "ghcr-pull-frontend"
+    "pullSecret": "ghcr-pull-web"
   },
   "deploy": {
     "environments": {
       "dev": {
-        "namespace": "student-study-ai-agent-frontend-dev",
+        "namespace": "xiaoan-dev",
         "manifestsPath": "deploy/k8s/overlays/dev",
-        "smokeTestUrl": "http://student-study-ai-agent-frontend-dev.home.arpa",
-        "legacyAppUrl": "http://student-study-ai-agent-dev.home.arpa"
+        "smokeTestUrl": "http://xiaoan-dev.home.arpa",
+        "legacyAppUrl": "http://xiaoan-backend-dev.home.arpa"
       },
       "production": {
-        "namespace": "student-study-ai-agent-frontend",
+        "namespace": "xiaoan-prod",
         "manifestsPath": "deploy/k8s/overlays/production",
         "smokeTestUrl": "http://192.168.1.66:8080",
-        "legacyAppUrl": "http://student-study-ai-agent.home.arpa"
+        "legacyAppUrl": "http://xiaoan-backend.home.arpa"
       }
     },
     "smokeTestCommand": "bash scripts/smoke-test.sh",

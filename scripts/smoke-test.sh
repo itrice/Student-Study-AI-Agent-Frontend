@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base_url="${SMOKE_TEST_URL:-http://student-study-ai-agent-frontend.home.arpa}"
+base_url="${SMOKE_TEST_URL:-http://xiaoan.home.arpa}"
 curl_resolve=()
 
 if [[ -n "${SMOKE_TEST_INGRESS_IP:-}" ]]; then

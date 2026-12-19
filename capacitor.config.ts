@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "com.ziyu.studentlearning",
+  appId: "com.xiaoan.learning",
   appName: "子鱼学习中心",
   webDir: "build",
   server: {
